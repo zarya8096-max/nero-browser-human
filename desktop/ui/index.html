@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width,initial-scale=1"/>
+<title>Nero Browser</title>
+<link rel="stylesheet" href="styles.css"/>
+</head>
+<body data-theme="obsidian" data-layout="vertical">
+  <div id="shell">
+    <!-- Vertical Sidebar (Arc/Zen style) -->
+    <aside id="sidebar">
+      <div class="sb-head">
+        <div class="logo">N</div>
+        <div>
+          <div class="sb-title">Nero Browser</div>
+          <div class="sb-sub" id="sbSub">Human &amp; Gaming</div>
+        </div>
+      </div>
+
+      <div class="workspaces" id="workspaces"></div>
+
+      <button class="new-tab-btn" id="newTabBtn">
+        <span>+</span><span id="newTabLabel">New Tab</span><kbd>Ctrl+T</kbd>
+      </button>
+
+      <div class="tab-list" id="tabList"></div>
+
+      <div class="sb-foot">
+        <button class="foot-btn" id="hibernateBtn" title="Sleep background tabs to free RAM">💤 <span id="sleepLabel">Sleep Idle</span></button>
+        <button class="foot-btn" id="privateBtn" title="New private tab">🕶️</button>
+        <button class="foot-btn" id="settingsBtn" title="Settings">⚙️</button>
+      </div>
+    </aside>
+
+    <!-- Top Navigation & Floating Omnibox -->
+    <header id="topbar">
+      <div class="nav-btns">
+        <button class="icon-btn" id="backBtn" title="Back">←</button>
+        <button class="icon-btn" id="fwdBtn" title="Forward">→</button>
+        <button class="icon-btn" id="reloadBtn" title="Reload">↻</button>
+      </div>
+
+      <form id="omnibox" class="omnibox">
+        <span class="shield-badge" id="shieldBadge" title="Nero Shield">🛡️ 0</span>
+        <input id="urlInput" type="text" autocomplete="off" placeholder="Search or enter URL (Ctrl+L)..."/>
+        <button type="button" class="mini-btn" id="bookmarkBtn" title="Bookmark">☆</button>
+      </form>
+
+      <div class="actions">
+        <button class="chip-btn" id="readerBtn" title="Reader Mode">📖</button>
+        <button class="chip-btn game-btn" id="gameBtn" title="Game Mode (freeze background tabs + fullscreen + FPS HUD)">🎮 <span id="gameLabel">Game Mode</span></button>
+        <button class="chip-btn" id="cmdBtn" title="Command Palette (Ctrl+K)">⌘K</button>
+      </div>
+    </header>
+  </div>
+
+  <!-- Minimal Game Mode Exit Pill -->
+  <div id="gameBar" class="hidden">
+    <span>🎮 <strong id="gameBanner">GAME MODE</strong> — Background tabs hibernated for max FPS</span>
+    <button id="exitGameBtn">Exit Game Mode</button>
+  </div>
+
+  <!-- Command Palette / Settings / History Overlay -->
+  <div id="modalBackdrop" class="hidden">
+    <div id="modalCard">
+      <div class="modal-head">
+        <h3 id="modalTitle">Command Palette</h3>
+        <button class="icon-btn" id="modalClose">✕</button>
+      </div>
+      <div id="modalBody"></div>
+    </div>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>

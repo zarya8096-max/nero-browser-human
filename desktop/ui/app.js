@@ -1,0 +1,207 @@
+(() => {
+  const invoke = window.__TAURI__.core.invoke;
+  const listen = window.__TAURI__.event.listen;
+  const qs = (id) => document.getElementById(id);
+  let state = null;
+
+  function render(st) {
+    state = st;
+    document.body.dataset.theme = st.settings.theme || "obsidian";
+    document.body.dataset.layout = st.settings.tab_layout || "vertical";
+    document.body.classList.toggle("game-mode", !!st.game_mode);
+    qs("gameBar").classList.toggle("hidden", !st.game_mode);
+    const fa = st.settings.language === "fa";
+    qs("sbSub").textContent = fa ? "نسخه انسانی و گیمینگ" : "Human & Gaming";
+    qs("newTabLabel").textContent = fa ? "تب جدید" : "New Tab";
+    qs("sleepLabel").textContent = fa ? "خواباندن تب‌ها" : "Sleep Idle";
+    qs("gameLabel").textContent = fa ? "حالت گیمینگ" : "Game Mode";
+    qs("shieldBadge").textContent = `🛡️ ${st.shield_blocked}`;
+
+    const active = st.tabs.find((t) => t.id === st.active_tab_id);
+    if (active && document.activeElement !== qs("urlInput")) {
+      qs("urlInput").value = active.url === "nero://newtab" ? "" : active.url;
+    }
+
+    const wsEl = qs("workspaces");
+    wsEl.innerHTML = "";
+    for (const w of st.workspaces) {
+      const b = document.createElement("button");
+      b.className = "ws-pill" + (w.id === st.active_workspace ? " active" : "");
+      b.textContent = `${w.icon} ${w.name}`;
+      b.onclick = () => invoke("set_workspace", { workspace: w.id });
+      wsEl.appendChild(b);
+    }
+
+    const listEl = qs("tabList");
+    listEl.innerHTML = "";
+    const filtered = st.tabs.filter((t) => t.workspace === st.active_workspace);
+    for (const t of filtered) {
+      const row = document.createElement("div");
+      row.className = "tab-item" + (t.id === st.active_tab_id ? " active" : "");
+      row.onclick = () => invoke("switch_tab", { tabId: t.id });
+      const ico = document.createElement("span");
+      ico.textContent = t.hibernated ? "💤" : t.private ? "🕶️" : t.is_game ? "🎮" : "🌐";
+      const ttl = document.createElement("span");
+      ttl.className = "tab-title";
+      ttl.textContent = t.title || t.url;
+      const cls = document.createElement("button");
+      cls.className = "tab-close";
+      cls.textContent = "✕";
+      cls.onclick = (e) => { e.stopPropagation(); invoke("close_tab", { tabId: t.id }); };
+      row.append(ico, ttl, cls);
+      listEl.appendChild(row);
+    }
+  }
+
+  async function openModal(title, renderFn) {
+    await invoke("set_overlay_open", { open: true });
+    qs("modalTitle").textContent = title;
+    const body = qs("modalBody");
+    body.innerHTML = "";
+    renderFn(body);
+    qs("modalBackdrop").classList.remove("hidden");
+  }
+  async function closeModal() {
+    qs("modalBackdrop").classList.add("hidden");
+    await invoke("set_overlay_open", { open: false });
+  }
+  qs("modalClose").onclick = closeModal;
+  qs("modalBackdrop").onclick = (e) => { if (e.target === qs("modalBackdrop")) closeModal(); };
+
+  function openPalette() {
+    openModal("Command Palette (Ctrl+K)", (body) => {
+      const inp = document.createElement("input");
+      inp.className = "cmd-input";
+      inp.placeholder = "Type a command, URL, or search query...";
+      body.appendChild(inp);
+      const list = document.createElement("div");
+      body.appendChild(list);
+      const cmds = [
+        { label: "🎮 Toggle Game Mode (freeze background tabs + fullscreen)", run: () => invoke("toggle_game_mode", { enabled: !state.game_mode }) },
+        { label: "💤 Hibernate All Background Tabs", run: () => invoke("hibernate_idle") },
+        { label: "📖 Toggle Reader Mode", run: () => invoke("toggle_reader") },
+        { label: "⭐ Bookmark Active Page", run: () => invoke("add_bookmark_active") },
+        { label: "🧭 New Tab & Game Hub", run: () => invoke("new_tab", {}) },
+        { label: "🕶️ New Private Tab", run: () => invoke("new_tab", { private: true }) },
+        { label: "⚙️ Open Settings", run: () => { closeModal(); openSettings(); } },
+        { label: "🕘 View History", run: () => { closeModal(); openHistory(); } },
+      ];
+      function draw(q) {
+        list.innerHTML = "";
+        const lq = q.toLowerCase();
+        for (const c of cmds.filter((x) => x.label.toLowerCase().includes(lq))) {
+          const el = document.createElement("div");
+          el.className = "row-item";
+          el.textContent = c.label;
+          el.onclick = () => { closeModal(); c.run(); };
+          list.appendChild(el);
+        }
+        if (q.trim()) {
+          const go = document.createElement("div");
+          go.className = "row-item";
+          go.textContent = `🔎 Open / Search: ${q}`;
+          go.onclick = () => { closeModal(); invoke("navigate_active", { input: q }); };
+          list.appendChild(go);
+        }
+      }
+      inp.oninput = () => draw(inp.value);
+      inp.onkeydown = (e) => {
+        if (e.key === "Enter" && inp.value.trim()) { closeModal(); invoke("navigate_active", { input: inp.value }); }
+        if (e.key === "Escape") closeModal();
+      };
+      draw("");
+      setTimeout(() => inp.focus(), 20);
+    });
+  }
+
+  function openSettings() {
+    if (!state) return;
+    openModal("Settings & Privacy", (body) => {
+      const s = Object.assign({}, state.settings);
+      const addToggle = (label, key) => {
+        const row = document.createElement("div");
+        row.className = "row-item";
+        row.innerHTML = `<span>${label}</span><strong>${s[key] ? "ON" : "OFF"}</strong>`;
+        row.onclick = async () => {
+          s[key] = !s[key];
+          await invoke("update_settings", { settings: s });
+          closeModal();
+        };
+        body.appendChild(row);
+      };
+      const addCycle = (label, key, a, b) => {
+        const row = document.createElement("div");
+        row.className = "row-item";
+        row.innerHTML = `<span>${label}</span><strong>${s[key]}</strong>`;
+        row.onclick = async () => {
+          s[key] = s[key] === a ? b : a;
+          await invoke("update_settings", { settings: s });
+          closeModal();
+        };
+        body.appendChild(row);
+      };
+      addCycle("Theme", "theme", "obsidian", "pearl");
+      addCycle("Language", "language", "en", "fa");
+      addCycle("Tab Layout", "tab_layout", "vertical", "horizontal");
+      addToggle(`Nero Shield (${state.shield_rules} rules)`, "shield_enabled");
+      addToggle("Live FPS HUD in Game Mode", "game_mode_hud");
+
+      const bmHead = document.createElement("h4");
+      bmHead.textContent = "Bookmarks";
+      body.appendChild(bmHead);
+      for (const b of state.bookmarks.slice(0, 8)) {
+        const r = document.createElement("div");
+        r.className = "row-item";
+        r.textContent = `⭐ ${b.title}`;
+        r.onclick = () => { closeModal(); invoke("navigate_active", { input: b.url }); };
+        body.appendChild(r);
+      }
+    });
+  }
+
+  function openHistory() {
+    if (!state) return;
+    openModal("History", (body) => {
+      const clr = document.createElement("div");
+      clr.className = "row-item";
+      clr.innerHTML = "<span>Clear All History</span><strong>🗑️</strong>";
+      clr.onclick = async () => { await invoke("clear_history"); closeModal(); };
+      body.appendChild(clr);
+      for (const h of state.history.slice(0, 40)) {
+        const r = document.createElement("div");
+        r.className = "row-item";
+        r.textContent = `${h.title} — ${h.url}`;
+        r.onclick = () => { closeModal(); invoke("navigate_active", { input: h.url }); };
+        body.appendChild(r);
+      }
+    });
+  }
+
+  qs("newTabBtn").onclick = () => invoke("new_tab", {});
+  qs("privateBtn").onclick = () => invoke("new_tab", { private: true });
+  qs("hibernateBtn").onclick = () => invoke("hibernate_idle");
+  qs("settingsBtn").onclick = openSettings;
+  qs("cmdBtn").onclick = openPalette;
+  qs("readerBtn").onclick = () => invoke("toggle_reader");
+  qs("bookmarkBtn").onclick = () => invoke("add_bookmark_active");
+  qs("gameBtn").onclick = () => invoke("toggle_game_mode", { enabled: true });
+  qs("exitGameBtn").onclick = () => invoke("toggle_game_mode", { enabled: false });
+  qs("backBtn").onclick = () => invoke("tab_eval", { script: "history.back()" });
+  qs("fwdBtn").onclick = () => invoke("tab_eval", { script: "history.forward()" });
+  qs("reloadBtn").onclick = () => invoke("tab_eval", { script: "location.reload()" });
+  qs("omnibox").onsubmit = (e) => {
+    e.preventDefault();
+    invoke("navigate_active", { input: qs("urlInput").value });
+    qs("urlInput").blur();
+  };
+
+  window.addEventListener("keydown", (e) => {
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") { e.preventDefault(); openPalette(); }
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "t") { e.preventDefault(); invoke("new_tab", {}); }
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "l") { e.preventDefault(); qs("urlInput").focus(); qs("urlInput").select(); }
+    if (e.key === "Escape" && state && state.game_mode) invoke("toggle_game_mode", { enabled: false });
+  });
+
+  listen("nero://state", (ev) => render(ev.payload));
+  invoke("get_state").then(render);
+})();

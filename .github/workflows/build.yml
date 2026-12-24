@@ -1,0 +1,113 @@
+name: Build Nero Browser Human Edition
+
+on:
+  push:
+    branches: [ main ]
+    tags: [ 'v*' ]
+  pull_request:
+    branches: [ main ]
+
+permissions:
+  contents: write
+
+jobs:
+  core-rust-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: core
+      - name: Clippy core
+        run: cargo clippy --manifest-path core/Cargo.toml --all-targets -- -D warnings
+      - name: Test core
+        run: cargo test --manifest-path core/Cargo.toml
+
+  android-apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.10.2'
+      - name: Build Android APK (release-signed debug key)
+        working-directory: android
+        run: gradle assembleRelease --no-daemon
+      - name: Rename APK artifact
+        run: cp android/app/build/outputs/apk/release/app-release.apk NeroBrowser-Android-v1.0.0.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: NeroBrowser-Android-APK
+          path: NeroBrowser-Android-v1.0.0.apk
+          retention-days: 30
+
+  desktop-linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install WebKitGTK & GTK3 dev libs
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev libssl-dev pkg-config build-essential
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop
+      - name: Build Linux Desktop Binary (release)
+        working-directory: desktop
+        run: cargo build --release
+      - name: Prepare binary artifact
+        run: cp desktop/target/release/nero-browser-human NeroBrowser-Desktop-Linux-x86_64
+      - uses: actions/upload-artifact@v4
+        with:
+          name: NeroBrowser-Desktop-Linux
+          path: NeroBrowser-Desktop-Linux-x86_64
+          retention-days: 30
+
+  desktop-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop
+      - name: Build Windows Desktop Executable (release)
+        working-directory: desktop
+        run: cargo build --release
+      - name: Prepare Windows artifact
+        shell: pwsh
+        run: Copy-Item desktop/target/release/nero-browser-human.exe NeroBrowser-Desktop-Windows-x86_64.exe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: NeroBrowser-Desktop-Windows
+          path: NeroBrowser-Desktop-Windows-x86_64.exe
+          retention-days: 30
+
+  release:
+    needs: [core-rust-tests, android-apk, desktop-linux, desktop-windows]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ASSETS=$(find dist -type f)
+          gh release create "${GITHUB_REF_NAME}" $ASSETS \
+            --title "Nero Browser Human Edition ${GITHUB_REF_NAME}" \
+            --notes "Ready-to-install Android APK + Linux & Windows Desktop binaries with Adblock Shield, Reader Mode, Tab Hibernation, Workspaces, and Web Gaming Mode." \
+            || gh release upload "${GITHUB_REF_NAME}" $ASSETS --clobber
