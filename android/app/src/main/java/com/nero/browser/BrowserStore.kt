@@ -108,4 +108,35 @@ class BrowserStore(context: Context) {
         }
         prefs.edit().putString("history", arr.toString()).apply()
     }
+
+    fun exportBookmarksJson(items: List<BookmarkItem>): String {
+        val arr = JSONArray()
+        items.forEach {
+            arr.put(
+                JSONObject()
+                    .put("title", it.title)
+                    .put("url", it.url)
+                    .put("workspace", it.workspaceId)
+                    .put("created_at", it.createdAt)
+            )
+        }
+        return arr.toString(2)
+    }
+
+    fun importBookmarksJson(raw: String, existing: List<BookmarkItem>): List<BookmarkItem> {
+        val arr = JSONArray(raw)
+        val merged = existing.toMutableList()
+        val seen = existing.map { it.url }.toMutableSet()
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            val url = o.optString("url").trim()
+            if (!(url.startsWith("http://") || url.startsWith("https://")) || !seen.add(url)) {
+                continue
+            }
+            val title = o.optString("title").ifBlank { displayHost(url) }
+            val ws = o.optString("workspace", o.optString("workspaceId", "default"))
+            merged.add(BookmarkItem(title, url, ws, o.optLong("created_at", System.currentTimeMillis())))
+        }
+        return merged
+    }
 }

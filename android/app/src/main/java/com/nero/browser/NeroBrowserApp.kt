@@ -6,6 +6,7 @@ import android.content.Intent
 import android.os.Build
 import android.view.View
 import android.view.ViewGroup
+import android.webkit.CookieManager
 import android.webkit.WebChromeClient
 import android.webkit.WebView
 import android.widget.FrameLayout
@@ -87,6 +88,9 @@ fun NeroBrowserApp(
     var showFindBar by remember { mutableStateOf(false) }
     var findQuery by remember { mutableStateOf("") }
     var historyFilter by remember { mutableStateOf("") }
+    var bookmarkImportText by remember { mutableStateOf("") }
+    var bookmarkNotice by remember { mutableStateOf("") }
+    var wvRecreateKey by remember { mutableIntStateOf(0) }
     var showTabSwitcher by remember { mutableStateOf(false) }
     var showMenuSheet by remember { mutableStateOf(false) }
     var showAddressEditor by remember { mutableStateOf(false) }
@@ -132,6 +136,7 @@ fun NeroBrowserApp(
                 } else t
             }
         } else {
+            audioMuted = false
             webViews[activeTabId]?.onResume()
         }
     }
@@ -171,6 +176,11 @@ fun NeroBrowserApp(
             onCustomView = onSetCustomFullscreenView,
             onBlockedHit = {
                 patchTab(tab.id) { it.copy(blockedCount = it.blockedCount + 1) }
+            },
+            onRendererGone = {
+                webViews.remove(tab.id)?.destroy()
+                wvRecreateKey += 1
+                patchTab(tab.id) { it.copy(isHibernated = true) }
             }
         )
         webViews[tab.id] = created
@@ -224,8 +234,15 @@ fun NeroBrowserApp(
         when {
             fullscreenOverlay != null -> onSetCustomFullscreenView(null, null)
             showAddressEditor -> showAddressEditor = false
+            showSettingsSheet -> showSettingsSheet = false
+            showBookmarksSheet -> showBookmarksSheet = false
+            showHistorySheet -> showHistorySheet = false
             showTabSwitcher -> showTabSwitcher = false
             showMenuSheet -> showMenuSheet = false
+            showFindBar -> {
+                wv?.clearMatches()
+                showFindBar = false
+            }
             wv?.canGoBack() == true -> wv.goBack()
             gameMode -> gameMode = false
         }
@@ -254,7 +271,7 @@ fun NeroBrowserApp(
 
                 // Active WebView Surface
                 Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                    val currentWv = remember(activeTab.id, activeTab.isHibernated, activeTab.isDesktopMode) {
+                    val currentWv = remember(activeTab.id, activeTab.isHibernated, activeTab.isDesktopMode, wvRecreateKey) {
                         getOrCreateWebView(activeTab)
                     }
                     key(currentWv) {
@@ -412,7 +429,7 @@ fun NeroBrowserApp(
                                 )
                                 Spacer(Modifier.width(8.dp))
                                 Text(
-                                    displayHost(activeTab.url),
+                                    (if (activeTab.isDesktopMode) "🖥 " else "") + displayHost(activeTab.url),
                                     color = inkColor,
                                     fontSize = 14.sp,
                                     fontWeight = FontWeight.Medium,
@@ -502,10 +519,11 @@ fun NeroBrowserApp(
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             items(BrowserWorkspace.entries) { ws ->
                                 val active = selectedWorkspace == ws
+                                val count = tabs.count { it.workspace == ws }
                                 FilterChip(
                                     selected = active,
                                     onClick = { selectedWorkspace = ws },
-                                    label = { Text("${ws.emoji} ${if (fa) ws.labelFa else ws.labelEn}") }
+                                    label = { Text("${ws.emoji} ${if (fa) ws.labelFa else ws.labelEn}${if (count > 0) " ($count)" else ""}") }
                                 )
                             }
                         }
@@ -533,6 +551,23 @@ fun NeroBrowserApp(
                                     showTabSwitcher = false
                                 }) {
                                     Text("↩")
+                                }
+                            }
+                            if (tabs.any { it.isPrivate }) {
+                                OutlinedButton(onClick = {
+                                    val privIds = tabs.filter { it.isPrivate }.map { it.id }.toSet()
+                                    privIds.forEach { webViews.remove(it)?.destroy() }
+                                    val remaining = tabs.filterNot { it.isPrivate }
+                                    if (remaining.isEmpty()) {
+                                        val fresh = TabState()
+                                        tabs = listOf(fresh)
+                                        activeTabId = fresh.id
+                                    } else {
+                                        tabs = remaining
+                                        if (activeTabId in privIds) activeTabId = remaining.last().id
+                                    }
+                                }) {
+                                    Text("🧹")
                                 }
                             }
                         }
@@ -649,17 +684,56 @@ fun NeroBrowserApp(
 
             if (showBookmarksSheet) {
                 ModalBottomSheet(onDismissRequest = { showBookmarksSheet = false }, containerColor = surfaceColor) {
-                    LazyColumn(Modifier.padding(16.dp).heightIn(max = 420.dp)) {
-                        items(bookmarks) { bm ->
-                            ListItem(
-                                headlineContent = { Text(bm.title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                                supportingContent = { Text(displayHost(bm.url), maxLines = 1) },
-                                modifier = Modifier.clickable {
-                                    webViews[activeTabId]?.loadUrl(bm.url)
-                                    showBookmarksSheet = false
-                                }
-                            )
+                    Column(Modifier.padding(16.dp).heightIn(max = 520.dp)) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                            Text(if (fa) "نشانک‌ها (${bookmarks.size})" else "Bookmarks (${bookmarks.size})", fontWeight = FontWeight.Bold, color = inkColor)
+                            TextButton(onClick = {
+                                clipboard.setText(AnnotatedString(store.exportBookmarksJson(bookmarks)))
+                                bookmarkNotice = if (fa) "JSON کپی شد!" else "Copied JSON!"
+                            }) { Text(if (fa) "خروجی JSON" else "Export JSON") }
                         }
+                        if (bookmarkNotice.isNotEmpty()) {
+                            Text(bookmarkNotice, color = AuroraEmerald, fontSize = 12.sp, modifier = Modifier.padding(bottom = 6.dp))
+                        }
+                        LazyColumn(Modifier.weight(1f, fill = false)) {
+                            items(bookmarks, key = { it.url }) { bm ->
+                                ListItem(
+                                    headlineContent = { Text(bm.title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                    supportingContent = { Text(displayHost(bm.url), maxLines = 1) },
+                                    trailingContent = {
+                                        IconButton(onClick = {
+                                            bookmarks = bookmarks.filterNot { it.url == bm.url }
+                                            store.saveBookmarks(bookmarks)
+                                        }) { Icon(Icons.Rounded.Close, "Delete", tint = mutedColor) }
+                                    },
+                                    modifier = Modifier.clickable {
+                                        webViews[activeTabId]?.loadUrl(bm.url)
+                                        showBookmarksSheet = false
+                                    }
+                                )
+                            }
+                        }
+                        OutlinedTextField(
+                            value = bookmarkImportText,
+                            onValueChange = { bookmarkImportText = it },
+                            placeholder = { Text(if (fa) "ورود JSON نشانک‌ها..." else "Paste Bookmarks JSON to import...") },
+                            modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                            maxLines = 3
+                        )
+                        Button(
+                            onClick = {
+                                try {
+                                    val before = bookmarks.size
+                                    bookmarks = store.importBookmarksJson(bookmarkImportText, bookmarks)
+                                    store.saveBookmarks(bookmarks)
+                                    bookmarkNotice = if (fa) "${bookmarks.size - before} مورد اضافه شد" else "Added ${bookmarks.size - before} bookmarks"
+                                    bookmarkImportText = ""
+                                } catch (_: Exception) {
+                                    bookmarkNotice = if (fa) "فرمت JSON نامعتبر است" else "Invalid JSON format"
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth().padding(top = 6.dp)
+                        ) { Text(if (fa) "افزودن از JSON" else "Import JSON") }
                     }
                 }
             }
@@ -713,6 +787,7 @@ fun NeroBrowserApp(
                                 settings = settings.copy(forceDarkPages = it)
                                 store.saveSettings(settings)
                                 webViews.remove(activeTabId)?.destroy()
+                                wvRecreateKey += 1
                             })
                         }
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
@@ -753,6 +828,18 @@ fun NeroBrowserApp(
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                             Text(if (fa) "زبان فارسی (RTL)" else "Persian UI (RTL)", color = inkColor)
                             Switch(checked = settings.persianUi, onCheckedChange = { settings = settings.copy(persianUi = it); store.saveSettings(settings) })
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                webViews.values.forEach { it.clearCache(true) }
+                                CookieManager.getInstance().removeAllCookies(null)
+                                history = emptyList()
+                                store.saveHistory(history)
+                                showSettingsSheet = false
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(if (fa) "پاک‌کردن کش، کوکی و تاریخچه" else "Clear Cache, Cookies & History")
                         }
                     }
                 }

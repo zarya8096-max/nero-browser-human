@@ -90,6 +90,7 @@
     display: grid; grid-template-columns: repeat(auto-fill, minmax(112px, 1fr)); gap: 12px;
   }
   .quick-card {
+    position: relative;
     text-decoration: none; color: var(--fg);
     background: var(--surface); border: 1px solid var(--border);
     border-radius: 16px; padding: 16px 10px; text-align: center;
@@ -99,6 +100,36 @@
     transform: translateY(-2px); background: var(--surface-hover);
     border-color: rgba(34, 211, 238, 0.35);
   }
+  .quick-del {
+    position: absolute; top: 6px; right: 6px; width: 18px; height: 18px;
+    border-radius: 50%; border: none; background: rgba(251,113,133,0.18);
+    color: #fda4af; font-size: 11px; line-height: 1; cursor: pointer;
+    opacity: 0; transition: opacity .15s;
+  }
+  .quick-card:hover .quick-del, .quick-card:focus-within .quick-del { opacity: 1; }
+  .quick-add-row {
+    display: none; gap: 8px; flex-wrap: wrap; margin-bottom: 12px;
+    background: var(--surface); border: 1px solid var(--border);
+    border-radius: 14px; padding: 10px;
+  }
+  .quick-add-row.open { display: flex; }
+  .quick-add-row input {
+    flex: 1; min-width: 140px; border: 1px solid var(--border); border-radius: 10px;
+    background: rgba(2,6,23,0.65); color: var(--fg); padding: 8px 10px; outline: none;
+  }
+  .mini-pill {
+    border: 1px solid var(--border); border-radius: 999px; background: var(--surface);
+    color: var(--muted); font-size: 11px; font-weight: 600; padding: 4px 10px; cursor: pointer;
+  }
+  .mini-pill:hover { color: var(--fg); border-color: rgba(34,211,238,0.45); }
+  .reflex-box {
+    margin-top: 12px; border-radius: 14px; padding: 14px 16px; text-align: center;
+    background: rgba(2, 6, 23, 0.55); border: 1px solid var(--border);
+    cursor: pointer; user-select: none; font-weight: 700; font-size: 13px;
+    transition: background .12s, border-color .12s;
+  }
+  .reflex-box.waiting { background: rgba(251, 191, 36, 0.14); border-color: rgba(251,191,36,0.5); color: var(--amber); }
+  .reflex-box.go { background: rgba(52, 211, 153, 0.24); border-color: var(--emerald); color: #ecfdf5; }
   .quick-icon {
     width: 42px; height: 42px; border-radius: 12px; margin: 0 auto 10px;
     display: grid; place-items: center; font-size: 20px; font-weight: 800;
@@ -182,17 +213,19 @@
     </form>
   </section>
 
-  <div class="section-title"><span id="quickTitle">Quick Access</span></div>
-  <div class="quick-grid">
-    <a class="quick-card" href="https://github.com"><div class="quick-icon" style="color:#fff">GH</div><div class="quick-label">GitHub</div></a>
-    <a class="quick-card" href="https://youtube.com"><div class="quick-icon" style="color:#fb7185">YT</div><div class="quick-label">YouTube</div></a>
-    <a class="quick-card" href="https://en.wikipedia.org"><div class="quick-icon" style="color:#e2e8f0">W</div><div class="quick-label">Wikipedia</div></a>
-    <a class="quick-card" href="https://news.ycombinator.com"><div class="quick-icon" style="color:#fbbf24">HN</div><div class="quick-label">Hacker News</div></a>
-    <a class="quick-card" href="https://reddit.com"><div class="quick-icon" style="color:#fb923c">R</div><div class="quick-label">Reddit</div></a>
-    <a class="quick-card" href="https://x.com"><div class="quick-icon" style="color:#f8fafc">X</div><div class="quick-label">X</div></a>
-    <a class="quick-card" href="https://excalidraw.com"><div class="quick-icon" style="color:#818cf8">EX</div><div class="quick-label">Excalidraw</div></a>
-    <a class="quick-card" href="https://lichess.org"><div class="quick-icon" style="color:#34d399">♞</div><div class="quick-label">Lichess</div></a>
+  <div class="section-title">
+    <span id="quickTitle">Quick Access</span>
+    <span style="display:flex;gap:6px">
+      <button class="mini-pill" id="addQuickToggle" type="button">+ Add</button>
+      <button class="mini-pill" id="resetQuickBtn" type="button">↺ Reset</button>
+    </span>
   </div>
+  <form class="quick-add-row" id="quickAddForm">
+    <input id="qlTitle" type="text" placeholder="Title (e.g. Twitch)" maxlength="24"/>
+    <input id="qlUrl" type="text" placeholder="URL (e.g. twitch.tv)"/>
+    <button class="mini-pill" type="submit" style="color:#041016;background:linear-gradient(135deg,var(--cyan),var(--violet));border:none">Save</button>
+  </form>
+  <div class="quick-grid" id="quickGrid"></div>
 
   <div class="section-title"><span id="gamesTitle">Instant Web Games Arcade</span><span id="gamesHint">Best with Game Mode ON</span></div>
   <div class="games-grid">
@@ -200,6 +233,8 @@
     <a class="game-card" href="https://hexgl.bkcore.com/play/"><span class="game-badge">120 FPS</span><div class="game-name">HexGL</div><div class="game-desc">Futuristic antigravity racing built for high refresh rates.</div></a>
     <a class="game-card" href="https://play2048.co"><span class="game-badge">Classic</span><div class="game-name">2048</div><div class="game-desc">Instant zero-latency puzzle classic.</div></a>
     <a class="game-card" href="https://krunker.io"><span class="game-badge">FPS / WASM</span><div class="game-name">Krunker.io</div><div class="game-desc">Fast browser shooter with PointerLock &amp; WebGL2.</div></a>
+    <a class="game-card" href="https://lichess.org"><span class="game-badge">Zero-Lag</span><div class="game-name">Lichess</div><div class="game-desc">Fast, open-source chess with zero ads.</div></a>
+    <a class="game-card" href="https://smashkarts.io"><span class="game-badge">3D Kart</span><div class="game-name">Smash Karts</div><div class="game-desc">Multiplayer 3D kart arena right in your tab.</div></a>
   </div>
 
   <section class="hud-card">
@@ -225,6 +260,7 @@
         <button class="btn-play" id="startBtn">Play &amp; Benchmark</button>
       </div>
     </div>
+    <div class="reflex-box" id="reflexBox">⚡ Click / Tap here to run Reaction Latency Test (Best: <span id="reflexBest">--</span>)</div>
   </section>
 </div>
 
@@ -290,6 +326,102 @@
   window.addEventListener("gamepadconnected", () => { qs("padText").textContent = dict[lang].padOn; });
   window.addEventListener("gamepaddisconnected", () => { qs("padText").textContent = dict[lang].padOff; });
 
+  // Editable Quick Access Shortcuts (localStorage persisted)
+  const DEFAULT_LINKS = [
+    { label: "GitHub", url: "https://github.com", badge: "GH", color: "#fff" },
+    { label: "YouTube", url: "https://youtube.com", badge: "YT", color: "#fb7185" },
+    { label: "Wikipedia", url: "https://en.wikipedia.org", badge: "W", color: "#e2e8f0" },
+    { label: "Hacker News", url: "https://news.ycombinator.com", badge: "HN", color: "#fbbf24" },
+    { label: "Reddit", url: "https://reddit.com", badge: "R", color: "#fb923c" },
+    { label: "X", url: "https://x.com", badge: "X", color: "#f8fafc" },
+    { label: "Excalidraw", url: "https://excalidraw.com", badge: "EX", color: "#818cf8" },
+    { label: "Lichess", url: "https://lichess.org", badge: "♞", color: "#34d399" }
+  ];
+  function loadLinks() {
+    try {
+      const saved = JSON.parse(localStorage.getItem("nero_quick_links_v1") || "null");
+      if (Array.isArray(saved) && saved.length) return saved.filter(x => x && /^https?:\/\//i.test(x.url));
+    } catch {}
+    return DEFAULT_LINKS.slice();
+  }
+  let quickLinks = loadLinks();
+  function saveLinks() { localStorage.setItem("nero_quick_links_v1", JSON.stringify(quickLinks)); }
+  function renderLinks() {
+    const grid = qs("quickGrid");
+    grid.innerHTML = "";
+    quickLinks.forEach((item, idx) => {
+      const a = document.createElement("a");
+      a.className = "quick-card";
+      a.href = item.url;
+      const ico = document.createElement("div");
+      ico.className = "quick-icon";
+      ico.style.color = item.color || "#22d3ee";
+      ico.textContent = item.badge || item.label.slice(0, 2).toUpperCase();
+      const lbl = document.createElement("div");
+      lbl.className = "quick-label";
+      lbl.textContent = item.label;
+      const del = document.createElement("button");
+      del.className = "quick-del";
+      del.type = "button";
+      del.textContent = "×";
+      del.onclick = (e) => {
+        e.preventDefault(); e.stopPropagation();
+        quickLinks.splice(idx, 1); saveLinks(); renderLinks();
+      };
+      a.append(ico, lbl, del);
+      grid.appendChild(a);
+    });
+  }
+  renderLinks();
+  qs("addQuickToggle").onclick = () => qs("quickAddForm").classList.toggle("open");
+  qs("resetQuickBtn").onclick = () => { quickLinks = DEFAULT_LINKS.slice(); saveLinks(); renderLinks(); };
+  qs("quickAddForm").onsubmit = (e) => {
+    e.preventDefault();
+    const label = qs("qlTitle").value.trim();
+    let url = qs("qlUrl").value.trim();
+    if (!label || !url) return;
+    if (!/^https?:\/\//i.test(url)) url = "https://" + url;
+    try { new URL(url); } catch { return; }
+    quickLinks.push({ label, url, badge: label.slice(0, 2).toUpperCase(), color: "#22d3ee" });
+    saveLinks(); renderLinks();
+    qs("qlTitle").value = ""; qs("qlUrl").value = "";
+    qs("quickAddForm").classList.remove("open");
+  };
+
+  // Reaction / Input-Latency Tester
+  let reflexState = "idle", reflexTimer = null, reflexStart = 0;
+  let reflexBest = Number(localStorage.getItem("nero_reflex_best") || 0);
+  const updateReflexBest = () => { qs("reflexBest").textContent = reflexBest > 0 ? reflexBest + " ms" : "--"; };
+  updateReflexBest();
+  const rBox = qs("reflexBox");
+  rBox.addEventListener("pointerdown", () => {
+    if (reflexState === "idle") {
+      reflexState = "waiting";
+      rBox.className = "reflex-box waiting";
+      rBox.textContent = "Wait for GREEN...";
+      reflexTimer = setTimeout(() => {
+        reflexState = "go";
+        reflexStart = performance.now();
+        rBox.className = "reflex-box go";
+        rBox.textContent = "TAP / CLICK NOW!";
+      }, 1200 + Math.random() * 1600);
+    } else if (reflexState === "waiting") {
+      clearTimeout(reflexTimer);
+      reflexState = "idle";
+      rBox.className = "reflex-box";
+      rBox.innerHTML = 'Too early! Tap to retry (Best: <span id="reflexBest">' + (reflexBest > 0 ? reflexBest + " ms" : "--") + '</span>)';
+    } else if (reflexState === "go") {
+      const ms = Math.round(performance.now() - reflexStart);
+      if (reflexBest === 0 || ms < reflexBest) {
+        reflexBest = ms;
+        localStorage.setItem("nero_reflex_best", String(ms));
+      }
+      reflexState = "idle";
+      rBox.className = "reflex-box";
+      rBox.innerHTML = "⚡ " + ms + ' ms! Tap to test again (Best: <span id="reflexBest">' + reflexBest + " ms</span>)";
+    }
+  });
+
   // Live FPS + Nero Drift mini-game
   const cv = qs("neroGame");
   const ctx = cv.getContext("2d");
@@ -318,9 +450,14 @@
   });
 
   function loop(now) {
-    const dt = Math.max(1, now - lastT); lastT = now;
+    const dtRaw = now - lastT; lastT = now;
+    if (document.hidden || dtRaw <= 0 || dtRaw > 200) {
+      requestAnimationFrame(loop);
+      return;
+    }
+    const dt = Math.max(1, dtRaw);
     fpsAcc += dt; frames++;
-    if (dt < 200) dtSamples.push(dt);
+    dtSamples.push(dt);
     if (dtSamples.length > 90) dtSamples.shift();
     if (fpsAcc >= 250) {
       const avgDt = fpsAcc / frames;

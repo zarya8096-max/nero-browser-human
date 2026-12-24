@@ -70,7 +70,7 @@ fun isKnownGameUrl(rawUrl: String): Boolean {
 fun displayHost(url: String): String {
     if (url == NEWTAB_URL || url.startsWith("about:")) return "Nero"
     return try {
-        val uri = android.net.Uri.parse(url)
+        val uri = java.net.URI(url)
         (uri.host ?: url).removePrefix("www.")
     } catch (_: Exception) {
         url
@@ -86,7 +86,7 @@ fun normalizeInputToUrl(input: String, searchEngine: String): String {
     if (!trimmed.contains(" ") && trimmed.contains(".")) {
         return "https://$trimmed"
     }
-    return searchEngine + android.net.Uri.encode(trimmed)
+    return searchEngine + java.net.URLEncoder.encode(trimmed, "UTF-8")
 }
 
 fun buildGameBoostJs(showHud: Boolean): String = """

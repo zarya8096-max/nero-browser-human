@@ -148,6 +148,35 @@ impl BrowserStore {
     }
 }
 
+/// Export bookmarks as formatted JSON suitable for backup or sharing between devices.
+pub fn export_bookmarks_json(bookmarks: &[Bookmark]) -> String {
+    serde_json::to_string_pretty(bookmarks).unwrap_or_else(|_| "[]".into())
+}
+
+/// Import bookmarks from JSON, keeping only safe `http://` / `https://` URLs and deduplicating.
+pub fn import_bookmarks_json(raw: &str, existing: &mut Vec<Bookmark>) -> Result<usize, String> {
+    let incoming: Vec<Bookmark> =
+        serde_json::from_str(raw).map_err(|e| format!("invalid bookmarks JSON: {e}"))?;
+    let mut added = 0usize;
+    for mut bm in incoming {
+        let trimmed = bm.url.trim();
+        let is_safe = trimmed.starts_with("http://") || trimmed.starts_with("https://");
+        if !is_safe || existing.iter().any(|e| e.url == trimmed) {
+            continue;
+        }
+        bm.url = trimmed.to_string();
+        if bm.id.trim().is_empty() {
+            bm.id = format!("bm-{}", &uuid::Uuid::new_v4().simple().to_string()[..6]);
+        }
+        if bm.title.trim().is_empty() {
+            bm.title = bm.url.clone();
+        }
+        existing.push(bm);
+        added += 1;
+    }
+    Ok(added)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -167,5 +196,26 @@ mod tests {
         assert_eq!(loaded.history.len(), 1);
         assert_eq!(loaded.workspaces.len(), 3);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn bookmarks_export_import_dedups_and_filters_unsafe_urls() {
+        let initial = vec![Bookmark {
+            id: "a".into(),
+            title: "GitHub".into(),
+            url: "https://github.com".into(),
+            workspace: "work".into(),
+            created_at: 1,
+        }];
+        let json = export_bookmarks_json(&initial);
+        let mut target = initial.clone();
+        assert_eq!(import_bookmarks_json(&json, &mut target).unwrap(), 0);
+        let mixed = r#"[
+          {"id":"b","title":"Lichess","url":"https://lichess.org","workspace":"gaming","created_at":2},
+          {"id":"bad","title":"XSS","url":"javascript:alert(1)","workspace":"default","created_at":3}
+        ]"#;
+        assert_eq!(import_bookmarks_json(mixed, &mut target).unwrap(), 1);
+        assert_eq!(target.len(), 2);
+        assert_eq!(target[1].url, "https://lichess.org");
     }
 }

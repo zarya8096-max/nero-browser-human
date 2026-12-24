@@ -23,13 +23,15 @@
     if (active && document.activeElement !== qs("urlInput")) {
       qs("urlInput").value = active.url === "nero://newtab" ? "" : active.url;
     }
+    qs("gameBtn").classList.toggle("hot", !!(active && active.is_game && !st.game_mode));
 
     const wsEl = qs("workspaces");
     wsEl.innerHTML = "";
     for (const w of st.workspaces) {
+      const cnt = st.tabs.filter((t) => t.workspace === w.id).length;
       const b = document.createElement("button");
       b.className = "ws-pill" + (w.id === st.active_workspace ? " active" : "");
-      b.textContent = `${w.icon} ${w.name}`;
+      b.textContent = `${w.icon} ${w.name}${cnt ? " (" + cnt + ")" : ""}`;
       b.onclick = () => invoke("set_workspace", { workspace: w.id });
       wsEl.appendChild(b);
     }
@@ -42,15 +44,21 @@
       row.className = "tab-item" + (t.id === st.active_tab_id ? " active" : "");
       row.onclick = () => invoke("switch_tab", { tabId: t.id });
       const ico = document.createElement("span");
-      ico.textContent = t.hibernated ? "💤" : t.private ? "🕶️" : t.is_game ? "🎮" : "🌐";
+      ico.textContent = t.pinned ? "📌" : t.hibernated ? "💤" : t.private ? "🕶️" : t.is_game ? "🎮" : "🌐";
       const ttl = document.createElement("span");
       ttl.className = "tab-title";
       ttl.textContent = t.title || t.url;
+      const pin = document.createElement("button");
+      pin.className = "tab-pin" + (t.pinned ? " on" : "");
+      pin.title = t.pinned ? "Unpin tab" : "Pin tab";
+      pin.textContent = "📌";
+      pin.onclick = (e) => { e.stopPropagation(); invoke("toggle_pin_tab", { tabId: t.id }); };
       const cls = document.createElement("button");
       cls.className = "tab-close";
-      cls.textContent = "✕";
+      cls.textContent = t.pinned ? "" : "✕";
+      cls.style.display = t.pinned ? "none" : "";
       cls.onclick = (e) => { e.stopPropagation(); invoke("close_tab", { tabId: t.id }); };
-      row.append(ico, ttl, cls);
+      row.append(ico, ttl, pin, cls);
       listEl.appendChild(row);
     }
   }
@@ -81,6 +89,11 @@
       const cmds = [
         { label: "🎮 Toggle Game Mode (freeze background tabs + fullscreen)", run: () => invoke("toggle_game_mode", { enabled: !state.game_mode }) },
         { label: "◫ Toggle Split View (Ctrl+\\)", run: () => invoke("toggle_split_view") },
+        { label: "⇄ Swap Split Panes", run: () => invoke("swap_split_view") },
+        { label: "📌 Pin / Unpin Active Tab", run: () => state && invoke("toggle_pin_tab", { tabId: state.active_tab_id }) },
+        { label: "🔎 Zoom In (Ctrl+=)", run: () => invoke("set_zoom", { delta: 10, reset: false }) },
+        { label: "🔍 Zoom Out (Ctrl+-)", run: () => invoke("set_zoom", { delta: -10, reset: false }) },
+        { label: "↺ Reset Zoom (Ctrl+0)", run: () => invoke("set_zoom", { delta: 0, reset: true }) },
         { label: "↩ Reopen Closed Tab (Ctrl+Shift+T)", run: () => invoke("reopen_closed_tab") },
         { label: "💤 Hibernate All Background Tabs", run: () => invoke("hibernate_idle") },
         { label: "📖 Toggle Reader Mode", run: () => invoke("toggle_reader") },
@@ -152,33 +165,74 @@
       addToggle("Live FPS HUD in Game Mode", "game_mode_hud");
 
       const bmHead = document.createElement("h4");
-      bmHead.textContent = "Bookmarks";
+      bmHead.textContent = `Bookmarks (${state.bookmarks.length}) — Zoom ${state.zoom_pct}%`;
       body.appendChild(bmHead);
-      for (const b of state.bookmarks.slice(0, 8)) {
+      for (const b of state.bookmarks.slice(0, 12)) {
         const r = document.createElement("div");
         r.className = "row-item";
-        r.textContent = `⭐ ${b.title}`;
-        r.onclick = () => { closeModal(); invoke("navigate_active", { input: b.url }); };
+        const span = document.createElement("span");
+        span.textContent = `⭐ ${b.title}`;
+        span.style.flex = "1";
+        span.onclick = () => { closeModal(); invoke("navigate_active", { input: b.url }); };
+        const del = document.createElement("button");
+        del.className = "tab-close";
+        del.textContent = "✕";
+        del.onclick = async (e) => { e.stopPropagation(); await invoke("delete_bookmark", { url: b.url }); closeModal(); };
+        r.append(span, del);
         body.appendChild(r);
       }
+      const expBtn = document.createElement("div");
+      expBtn.className = "row-item";
+      expBtn.innerHTML = "<span>Export Bookmarks JSON (Copy)</span><strong>📋</strong>";
+      expBtn.onclick = async () => {
+        const json = await invoke("export_bookmarks");
+        try { await navigator.clipboard.writeText(json); } catch {}
+        expBtn.querySelector("span").textContent = "Copied Bookmarks JSON!";
+      };
+      body.appendChild(expBtn);
+      const impBox = document.createElement("textarea");
+      impBox.className = "textarea-box";
+      impBox.placeholder = "Paste Bookmarks JSON here to import...";
+      body.appendChild(impBox);
+      const impBtn = document.createElement("div");
+      impBtn.className = "row-item";
+      impBtn.innerHTML = "<span>Import Bookmarks JSON</span><strong>📥</strong>";
+      impBtn.onclick = async () => {
+        if (!impBox.value.trim()) return;
+        try { await invoke("import_bookmarks", { raw: impBox.value }); closeModal(); }
+        catch (err) { impBtn.querySelector("span").textContent = "Invalid JSON: " + err; }
+      };
+      body.appendChild(impBtn);
     });
   }
 
   function openHistory() {
     if (!state) return;
     openModal("History", (body) => {
+      const filt = document.createElement("input");
+      filt.className = "cmd-input";
+      filt.placeholder = "Filter history...";
+      body.appendChild(filt);
       const clr = document.createElement("div");
       clr.className = "row-item";
       clr.innerHTML = "<span>Clear All History</span><strong>🗑️</strong>";
       clr.onclick = async () => { await invoke("clear_history"); closeModal(); };
       body.appendChild(clr);
-      for (const h of state.history.slice(0, 40)) {
-        const r = document.createElement("div");
-        r.className = "row-item";
-        r.textContent = `${h.title} — ${h.url}`;
-        r.onclick = () => { closeModal(); invoke("navigate_active", { input: h.url }); };
-        body.appendChild(r);
-      }
+      const list = document.createElement("div");
+      body.appendChild(list);
+      const draw = (q) => {
+        list.innerHTML = "";
+        const lq = q.toLowerCase();
+        for (const h of state.history.filter(x => !lq || (x.title + " " + x.url).toLowerCase().includes(lq)).slice(0, 50)) {
+          const r = document.createElement("div");
+          r.className = "row-item";
+          r.textContent = `${h.title} — ${h.url}`;
+          r.onclick = () => { closeModal(); invoke("navigate_active", { input: h.url }); };
+          list.appendChild(r);
+        }
+      };
+      filt.oninput = () => draw(filt.value);
+      draw("");
     });
   }
 
@@ -210,6 +264,9 @@
     if (mod && e.key === "\\") { e.preventDefault(); invoke("toggle_split_view"); }
     if (mod && e.key.toLowerCase() === "f") { e.preventDefault(); invoke("tab_eval", { script: "const q=prompt('Find in page:'); if(q) window.find(q);" }); }
     if (mod && e.key.toLowerCase() === "l") { e.preventDefault(); qs("urlInput").focus(); qs("urlInput").select(); }
+    if (mod && (e.key === "=" || e.key === "+")) { e.preventDefault(); invoke("set_zoom", { delta: 10, reset: false }); }
+    if (mod && e.key === "-") { e.preventDefault(); invoke("set_zoom", { delta: -10, reset: false }); }
+    if (mod && e.key === "0") { e.preventDefault(); invoke("set_zoom", { delta: 0, reset: true }); }
     if (e.key === "F11" && state) { e.preventDefault(); invoke("toggle_game_mode", { enabled: !state.game_mode }); }
     if (e.key === "Escape" && state && state.game_mode) invoke("toggle_game_mode", { enabled: false });
   });

@@ -1,8 +1,9 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use nero_human_core::{
-    detect_game_site, game_boost_script, Bookmark, BrowserSettings, BrowserStore, HistoryEntry,
-    PersistedState, ShieldEngine, Workspace, COSMETIC_SHIELD_JS, READER_MODE_JS,
+    detect_game_site, export_bookmarks_json, game_boost_script, import_bookmarks_json, Bookmark,
+    BrowserSettings, BrowserStore, HistoryEntry, PersistedState, ShieldEngine, Workspace,
+    COSMETIC_SHIELD_JS, READER_MODE_JS,
 };
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
@@ -29,6 +30,8 @@ struct DesktopTab {
     hibernated: bool,
     is_game: bool,
     private: bool,
+    #[serde(default)]
+    pinned: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -40,6 +43,7 @@ struct UiSnapshot {
     active_workspace: String,
     game_mode: bool,
     overlay_open: bool,
+    zoom_pct: u32,
     shield_enabled: bool,
     shield_blocked: u64,
     shield_rules: usize,
@@ -57,6 +61,7 @@ struct BrowserState {
     active_workspace: Mutex<String>,
     game_mode: Mutex<bool>,
     overlay_open: Mutex<bool>,
+    zoom_pct: Mutex<u32>,
     shield: Arc<ShieldEngine>,
     persisted: Mutex<PersistedState>,
     store: BrowserStore,
@@ -79,6 +84,7 @@ impl BrowserState {
             hibernated: false,
             is_game: false,
             private: false,
+            pinned: false,
         };
         Self {
             tabs: Mutex::new(vec![first]),
@@ -88,6 +94,7 @@ impl BrowserState {
             active_workspace: Mutex::new("default".into()),
             game_mode: Mutex::new(false),
             overlay_open: Mutex::new(false),
+            zoom_pct: Mutex::new(100),
             shield,
             persisted: Mutex::new(persisted),
             store,
@@ -96,14 +103,17 @@ impl BrowserState {
 
     fn snapshot(&self) -> UiSnapshot {
         let p = self.persisted.lock().clone();
+        let mut sorted_tabs = self.tabs.lock().clone();
+        sorted_tabs.sort_by_key(|t| !t.pinned);
         UiSnapshot {
-            tabs: self.tabs.lock().clone(),
+            tabs: sorted_tabs,
             active_tab_id: self.active_tab_id.lock().clone(),
             split_tab_id: self.split_tab_id.lock().clone(),
             recently_closed_count: self.recently_closed.lock().len(),
             active_workspace: self.active_workspace.lock().clone(),
             game_mode: *self.game_mode.lock(),
             overlay_open: *self.overlay_open.lock(),
+            zoom_pct: *self.zoom_pct.lock(),
             shield_enabled: p.settings.shield_enabled,
             shield_blocked: self.shield.blocked_total(),
             shield_rules: self.shield.rule_count(),
@@ -265,6 +275,7 @@ fn new_tab(
         workspace: ws.clone(),
         hibernated: false,
         private: private.unwrap_or(false),
+        pinned: false,
     };
     st.tabs.lock().push(tab.clone());
     *st.active_tab_id.lock() = id;
@@ -296,7 +307,14 @@ fn switch_tab(app: AppHandle, st: State<'_, BrowserState>, tab_id: String) -> Re
 fn close_tab(app: AppHandle, st: State<'_, BrowserState>, tab_id: String) -> Result<UiSnapshot, String> {
     let removed = {
         let mut tabs = st.tabs.lock();
-        tabs.iter().position(|t| t.id == tab_id).map(|pos| tabs.remove(pos))
+        if let Some(pos) = tabs.iter().position(|t| t.id == tab_id) {
+            if tabs[pos].pinned {
+                return Ok(st.snapshot());
+            }
+            Some(tabs.remove(pos))
+        } else {
+            None
+        }
     };
     if let Some(tab) = removed {
         if let Some(wv) = app.get_webview(&tab.label) {
@@ -431,6 +449,7 @@ fn toggle_game_mode(app: AppHandle, st: State<'_, BrowserState>, enabled: bool) 
         let _ = win.set_fullscreen(enabled);
     }
     if enabled {
+        *st.split_tab_id.lock() = None;
         hibernate_idle_inner(&app, &st);
         let show_hud = st.persisted.lock().settings.game_mode_hud;
         let _ = tab_eval_inner(&app, &st, &game_boost_script(show_hud));
@@ -535,6 +554,7 @@ fn toggle_split_view(app: AppHandle, st: State<'_, BrowserState>) -> Result<UiSn
                 hibernated: false,
                 is_game: false,
                 private: false,
+                pinned: false,
             };
             st.tabs.lock().push(nt.clone());
             nt
@@ -543,6 +563,66 @@ fn toggle_split_view(app: AppHandle, st: State<'_, BrowserState>) -> Result<UiSn
         *st.split_tab_id.lock() = Some(second.id);
     }
     sync_chrome_and_tabs(&app, &st);
+    Ok(st.snapshot())
+}
+
+#[tauri::command]
+fn swap_split_view(app: AppHandle, st: State<'_, BrowserState>) -> UiSnapshot {
+    let maybe_split = st.split_tab_id.lock().clone();
+    if let Some(sid) = maybe_split {
+        let prev_active = st.active_tab_id.lock().clone();
+        *st.active_tab_id.lock() = sid;
+        *st.split_tab_id.lock() = Some(prev_active);
+        sync_chrome_and_tabs(&app, &st);
+    }
+    st.snapshot()
+}
+
+#[tauri::command]
+fn toggle_pin_tab(app: AppHandle, st: State<'_, BrowserState>, tab_id: String) -> UiSnapshot {
+    if let Some(t) = st.tabs.lock().iter_mut().find(|t| t.id == tab_id) {
+        t.pinned = !t.pinned;
+    }
+    sync_chrome_and_tabs(&app, &st);
+    st.snapshot()
+}
+
+#[tauri::command]
+fn set_zoom(app: AppHandle, st: State<'_, BrowserState>, delta: i32, reset: bool) -> Result<UiSnapshot, String> {
+    let next = {
+        let mut z = st.zoom_pct.lock();
+        if reset {
+            *z = 100;
+        } else {
+            let v = (*z as i32 + delta).clamp(50, 200);
+            *z = v as u32;
+        }
+        *z
+    };
+    let js = format!("document.documentElement.style.zoom = '{}%';", next);
+    let _ = tab_eval_inner(&app, &st, &js);
+    sync_chrome_and_tabs(&app, &st);
+    Ok(st.snapshot())
+}
+
+#[tauri::command]
+fn delete_bookmark(st: State<'_, BrowserState>, url: String) -> UiSnapshot {
+    st.persisted.lock().bookmarks.retain(|b| b.url != url);
+    st.save();
+    st.snapshot()
+}
+
+#[tauri::command]
+fn export_bookmarks(st: State<'_, BrowserState>) -> String {
+    export_bookmarks_json(&st.persisted.lock().bookmarks)
+}
+
+#[tauri::command]
+fn import_bookmarks(st: State<'_, BrowserState>, raw: String) -> Result<UiSnapshot, String> {
+    let mut p = st.persisted.lock();
+    let _ = import_bookmarks_json(&raw, &mut p.bookmarks)?;
+    drop(p);
+    st.save();
     Ok(st.snapshot())
 }
 
@@ -613,6 +693,12 @@ fn main() {
             add_bookmark_active,
             reopen_closed_tab,
             toggle_split_view,
+            swap_split_view,
+            toggle_pin_tab,
+            set_zoom,
+            delete_bookmark,
+            export_bookmarks,
+            import_bookmarks,
             clear_history,
             update_settings,
         ])

@@ -26,7 +26,8 @@ fun createOptimizedWebView(
     onStatePatch: ((TabState) -> TabState) -> Unit,
     onVisit: (String, String) -> Unit,
     onCustomView: (View?, WebChromeClient.CustomViewCallback?) -> Unit,
-    onBlockedHit: () -> Unit
+    onBlockedHit: () -> Unit,
+    onRendererGone: () -> Unit
 ): WebView {
     val wv = WebView(context).apply {
         layoutParams = ViewGroup.LayoutParams(
@@ -150,6 +151,7 @@ fun createOptimizedWebView(
         }
 
         override fun onRenderProcessGone(view: WebView?, detail: RenderProcessGoneDetail?): Boolean {
+            onRendererGone()
             return true
         }
     }
