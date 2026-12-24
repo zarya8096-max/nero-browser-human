@@ -17,6 +17,8 @@ class BrowserStore(context: Context) {
                 shieldEnabled = o.optBoolean("shieldEnabled", true),
                 forceDarkPages = o.optBoolean("forceDarkPages", false),
                 gameHudEnabled = o.optBoolean("gameHudEnabled", true),
+                landscapeInGame = o.optBoolean("landscapeInGame", true),
+                textZoom = o.optInt("textZoom", 100).coerceIn(75, 150),
                 searchEngine = o.optString("searchEngine", "https://duckduckgo.com/?q=")
             )
         } catch (_: Exception) {
@@ -31,6 +33,8 @@ class BrowserStore(context: Context) {
             .put("shieldEnabled", s.shieldEnabled)
             .put("forceDarkPages", s.forceDarkPages)
             .put("gameHudEnabled", s.gameHudEnabled)
+            .put("landscapeInGame", s.landscapeInGame)
+            .put("textZoom", s.textZoom)
             .put("searchEngine", s.searchEngine)
         prefs.edit().putString("settings", o.toString()).apply()
     }

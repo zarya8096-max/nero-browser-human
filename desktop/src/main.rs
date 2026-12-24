@@ -2,7 +2,7 @@
 
 use nero_human_core::{
     detect_game_site, game_boost_script, Bookmark, BrowserSettings, BrowserStore, HistoryEntry,
-    PersistedState, ShieldEngine, Workspace, READER_MODE_JS,
+    PersistedState, ShieldEngine, Workspace, COSMETIC_SHIELD_JS, READER_MODE_JS,
 };
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
@@ -35,6 +35,8 @@ struct DesktopTab {
 struct UiSnapshot {
     tabs: Vec<DesktopTab>,
     active_tab_id: String,
+    split_tab_id: Option<String>,
+    recently_closed_count: usize,
     active_workspace: String,
     game_mode: bool,
     overlay_open: bool,
@@ -49,7 +51,9 @@ struct UiSnapshot {
 
 struct BrowserState {
     tabs: Mutex<Vec<DesktopTab>>,
+    recently_closed: Mutex<Vec<DesktopTab>>,
     active_tab_id: Mutex<String>,
+    split_tab_id: Mutex<Option<String>>,
     active_workspace: Mutex<String>,
     game_mode: Mutex<bool>,
     overlay_open: Mutex<bool>,
@@ -78,7 +82,9 @@ impl BrowserState {
         };
         Self {
             tabs: Mutex::new(vec![first]),
+            recently_closed: Mutex::new(Vec::new()),
             active_tab_id: Mutex::new(first_id),
+            split_tab_id: Mutex::new(None),
             active_workspace: Mutex::new("default".into()),
             game_mode: Mutex::new(false),
             overlay_open: Mutex::new(false),
@@ -93,6 +99,8 @@ impl BrowserState {
         UiSnapshot {
             tabs: self.tabs.lock().clone(),
             active_tab_id: self.active_tab_id.lock().clone(),
+            split_tab_id: self.split_tab_id.lock().clone(),
+            recently_closed_count: self.recently_closed.lock().len(),
             active_workspace: self.active_workspace.lock().clone(),
             game_mode: *self.game_mode.lock(),
             overlay_open: *self.overlay_open.lock(),
@@ -149,14 +157,21 @@ fn sync_chrome_and_tabs(app: &AppHandle, st: &BrowserState) {
 
     let (cx, cy, cw, ch) = content_bounds(app, st);
     let active_id = st.active_tab_id.lock().clone();
+    let split_id = st.split_tab_id.lock().clone().filter(|s| s != &active_id);
     let overlay = *st.overlay_open.lock();
     let tabs = st.tabs.lock().clone();
 
+    let half_w = if split_id.is_some() { (cw - 4.0) * 0.5 } else { cw };
+
     for t in &tabs {
         if let Some(wv) = app.get_webview(&t.label) {
-            if t.id == active_id && !overlay && !t.hibernated {
+            if !overlay && !t.hibernated && t.id == active_id {
                 let _ = wv.set_position(LogicalPosition::new(cx, cy));
-                let _ = wv.set_size(LogicalSize::new(cw, ch));
+                let _ = wv.set_size(LogicalSize::new(half_w, ch));
+                let _ = wv.show();
+            } else if !overlay && !t.hibernated && Some(t.id.as_str()) == split_id.as_deref() {
+                let _ = wv.set_position(LogicalPosition::new(cx + half_w + 4.0, cy));
+                let _ = wv.set_size(LogicalSize::new(half_w, ch));
                 let _ = wv.show();
             } else {
                 let _ = wv.hide();
@@ -181,13 +196,17 @@ fn ensure_tab_webview(app: &AppHandle, st: &BrowserState, tab: &DesktopTab) -> R
         WebviewUrl::App("newtab.html".into())
     };
     let shield_ref = Arc::clone(&st.shield);
+    let shield_cosmetic = st.shield.is_enabled();
     let (cx, cy, cw, ch) = content_bounds(app, st);
-    let builder = WebviewBuilder::new(&tab.label, wurl).on_navigation(move |nav_url| {
+    let mut builder = WebviewBuilder::new(&tab.label, wurl).on_navigation(move |nav_url| {
         if matches!(nav_url.scheme(), "http" | "https") && shield_ref.should_block(nav_url.as_str()) {
             return false;
         }
         true
     });
+    if shield_cosmetic && tab.url != NEWTAB_MARKER {
+        builder = builder.initialization_script(COSMETIC_SHIELD_JS);
+    }
     win.add_child(
         builder,
         LogicalPosition::new(cx, cy),
@@ -275,19 +294,27 @@ fn switch_tab(app: AppHandle, st: State<'_, BrowserState>, tab_id: String) -> Re
 
 #[tauri::command]
 fn close_tab(app: AppHandle, st: State<'_, BrowserState>, tab_id: String) -> Result<UiSnapshot, String> {
-    let removed_label = {
+    let removed = {
         let mut tabs = st.tabs.lock();
-        if let Some(pos) = tabs.iter().position(|t| t.id == tab_id) {
-            Some(tabs.remove(pos).label)
-        } else {
-            None
-        }
+        tabs.iter().position(|t| t.id == tab_id).map(|pos| tabs.remove(pos))
     };
-    if let Some(lbl) = removed_label {
-        if let Some(wv) = app.get_webview(&lbl) {
+    if let Some(tab) = removed {
+        if let Some(wv) = app.get_webview(&tab.label) {
             let _ = wv.close();
         }
+        if !tab.private {
+            let mut rc = st.recently_closed.lock();
+            rc.push(tab);
+            if rc.len() > 20 {
+                rc.remove(0);
+            }
+        }
     }
+    let mut split_guard = st.split_tab_id.lock();
+    if split_guard.as_deref() == Some(tab_id.as_str()) {
+        *split_guard = None;
+    }
+    drop(split_guard);
     let need_fresh = st.tabs.lock().is_empty();
     if need_fresh {
         return new_tab(app, st, None, None, Some(false));
@@ -462,6 +489,64 @@ fn add_bookmark_active(st: State<'_, BrowserState>) -> UiSnapshot {
 }
 
 #[tauri::command]
+fn reopen_closed_tab(app: AppHandle, st: State<'_, BrowserState>) -> Result<UiSnapshot, String> {
+    let restored = st.recently_closed.lock().pop();
+    if let Some(mut tab) = restored {
+        let fresh_id = Uuid::new_v4().simple().to_string()[..8].to_string();
+        tab.id = fresh_id.clone();
+        tab.label = format!("tab-{fresh_id}");
+        tab.hibernated = false;
+        st.tabs.lock().push(tab.clone());
+        *st.active_tab_id.lock() = tab.id.clone();
+        *st.active_workspace.lock() = tab.workspace.clone();
+        ensure_tab_webview(&app, &st, &tab)?;
+        sync_chrome_and_tabs(&app, &st);
+    }
+    Ok(st.snapshot())
+}
+
+#[tauri::command]
+fn toggle_split_view(app: AppHandle, st: State<'_, BrowserState>) -> Result<UiSnapshot, String> {
+    let cur_split = st.split_tab_id.lock().clone();
+    if cur_split.is_some() {
+        *st.split_tab_id.lock() = None;
+    } else {
+        let active_id = st.active_tab_id.lock().clone();
+        let candidate = st
+            .tabs
+            .lock()
+            .iter()
+            .find(|t| t.id != active_id)
+            .cloned();
+        let second = if let Some(mut c) = candidate {
+            c.hibernated = false;
+            if let Some(t) = st.tabs.lock().iter_mut().find(|x| x.id == c.id) {
+                t.hibernated = false;
+            }
+            c
+        } else {
+            let id = Uuid::new_v4().simple().to_string()[..8].to_string();
+            let nt = DesktopTab {
+                id: id.clone(),
+                label: format!("tab-{id}"),
+                url: NEWTAB_MARKER.into(),
+                title: "Split Panel".into(),
+                workspace: st.active_workspace.lock().clone(),
+                hibernated: false,
+                is_game: false,
+                private: false,
+            };
+            st.tabs.lock().push(nt.clone());
+            nt
+        };
+        ensure_tab_webview(&app, &st, &second)?;
+        *st.split_tab_id.lock() = Some(second.id);
+    }
+    sync_chrome_and_tabs(&app, &st);
+    Ok(st.snapshot())
+}
+
+#[tauri::command]
 fn clear_history(st: State<'_, BrowserState>) -> UiSnapshot {
     st.persisted.lock().history.clear();
     st.save();
@@ -526,6 +611,8 @@ fn main() {
             set_overlay_open,
             set_workspace,
             add_bookmark_active,
+            reopen_closed_tab,
+            toggle_split_view,
             clear_history,
             update_settings,
         ])

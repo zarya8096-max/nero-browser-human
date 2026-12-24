@@ -20,6 +20,7 @@ fun createOptimizedWebView(
     tab: TabState,
     shield: ShieldEngine,
     forceDark: Boolean,
+    textZoomPct: Int,
     gameModeProvider: () -> Boolean,
     gameHudProvider: () -> Boolean,
     onStatePatch: ((TabState) -> TabState) -> Unit,
@@ -52,6 +53,7 @@ fun createOptimizedWebView(
         setSupportZoom(true)
         builtInZoomControls = true
         displayZoomControls = false
+        textZoom = textZoomPct.coerceIn(75, 150)
         useWideViewPort = true
         loadWithOverviewMode = true
         mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
@@ -138,6 +140,9 @@ fun createOptimizedWebView(
             }
             if (!tab.isPrivate && u != NEWTAB_URL && !u.startsWith("about:")) {
                 onVisit(t, u)
+            }
+            if (shield.enabled && u != NEWTAB_URL) {
+                view?.evaluateJavascript(COSMETIC_SHIELD_JS, null)
             }
             if (gameModeProvider() && u != NEWTAB_URL) {
                 view?.evaluateJavascript(buildGameBoostJs(gameHudProvider()), null)

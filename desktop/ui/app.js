@@ -16,6 +16,8 @@
     qs("sleepLabel").textContent = fa ? "خواباندن تب‌ها" : "Sleep Idle";
     qs("gameLabel").textContent = fa ? "حالت گیمینگ" : "Game Mode";
     qs("shieldBadge").textContent = `🛡️ ${st.shield_blocked}`;
+    qs("splitBtn").style.borderColor = st.split_tab_id ? "var(--cyan)" : "";
+    qs("splitBtn").style.color = st.split_tab_id ? "var(--cyan)" : "";
 
     const active = st.tabs.find((t) => t.id === st.active_tab_id);
     if (active && document.activeElement !== qs("urlInput")) {
@@ -78,9 +80,12 @@
       body.appendChild(list);
       const cmds = [
         { label: "🎮 Toggle Game Mode (freeze background tabs + fullscreen)", run: () => invoke("toggle_game_mode", { enabled: !state.game_mode }) },
+        { label: "◫ Toggle Split View (Ctrl+\\)", run: () => invoke("toggle_split_view") },
+        { label: "↩ Reopen Closed Tab (Ctrl+Shift+T)", run: () => invoke("reopen_closed_tab") },
         { label: "💤 Hibernate All Background Tabs", run: () => invoke("hibernate_idle") },
         { label: "📖 Toggle Reader Mode", run: () => invoke("toggle_reader") },
         { label: "⭐ Bookmark Active Page", run: () => invoke("add_bookmark_active") },
+        { label: "🔍 Find in Page (Ctrl+F)", run: () => invoke("tab_eval", { script: "const q=prompt('Find in page:'); if(q) window.find(q);" }) },
         { label: "🧭 New Tab & Game Hub", run: () => invoke("new_tab", {}) },
         { label: "🕶️ New Private Tab", run: () => invoke("new_tab", { private: true }) },
         { label: "⚙️ Open Settings", run: () => { closeModal(); openSettings(); } },
@@ -182,6 +187,7 @@
   qs("hibernateBtn").onclick = () => invoke("hibernate_idle");
   qs("settingsBtn").onclick = openSettings;
   qs("cmdBtn").onclick = openPalette;
+  qs("splitBtn").onclick = () => invoke("toggle_split_view");
   qs("readerBtn").onclick = () => invoke("toggle_reader");
   qs("bookmarkBtn").onclick = () => invoke("add_bookmark_active");
   qs("gameBtn").onclick = () => invoke("toggle_game_mode", { enabled: true });
@@ -196,9 +202,15 @@
   };
 
   window.addEventListener("keydown", (e) => {
-    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") { e.preventDefault(); openPalette(); }
-    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "t") { e.preventDefault(); invoke("new_tab", {}); }
-    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "l") { e.preventDefault(); qs("urlInput").focus(); qs("urlInput").select(); }
+    const mod = e.ctrlKey || e.metaKey;
+    if (mod && e.key.toLowerCase() === "k") { e.preventDefault(); openPalette(); }
+    if (mod && e.key.toLowerCase() === "t" && !e.shiftKey) { e.preventDefault(); invoke("new_tab", {}); }
+    if (mod && e.key.toLowerCase() === "t" && e.shiftKey) { e.preventDefault(); invoke("reopen_closed_tab"); }
+    if (mod && e.key.toLowerCase() === "w" && state) { e.preventDefault(); invoke("close_tab", { tabId: state.active_tab_id }); }
+    if (mod && e.key === "\\") { e.preventDefault(); invoke("toggle_split_view"); }
+    if (mod && e.key.toLowerCase() === "f") { e.preventDefault(); invoke("tab_eval", { script: "const q=prompt('Find in page:'); if(q) window.find(q);" }); }
+    if (mod && e.key.toLowerCase() === "l") { e.preventDefault(); qs("urlInput").focus(); qs("urlInput").select(); }
+    if (e.key === "F11" && state) { e.preventDefault(); invoke("toggle_game_mode", { enabled: !state.game_mode }); }
     if (e.key === "Escape" && state && state.game_mode) invoke("toggle_game_mode", { enabled: false });
   });
 

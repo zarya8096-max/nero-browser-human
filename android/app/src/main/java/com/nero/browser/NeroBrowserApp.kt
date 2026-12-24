@@ -2,6 +2,7 @@ package com.nero.browser
 
 import android.app.ActivityManager
 import android.content.Context
+import android.content.Intent
 import android.os.Build
 import android.view.View
 import android.view.ViewGroup
@@ -12,6 +13,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -34,8 +36,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
@@ -58,11 +63,12 @@ private val PearlInk = Color(0xFF0F172A)
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun NeroBrowserApp(
-    onGameModeChanged: (Boolean) -> Unit,
+    onGameModeChanged: (Boolean, Boolean) -> Unit,
     onSetCustomFullscreenView: (View?, WebChromeClient.CustomViewCallback?) -> Unit,
     fullscreenOverlay: View?
 ) {
     val context = LocalContext.current
+    val clipboard = LocalClipboardManager.current
     val store = remember { BrowserStore(context) }
     val shield = remember { ShieldEngine(context) }
     var settings by remember { mutableStateOf(store.loadSettings()) }
@@ -72,10 +78,15 @@ fun NeroBrowserApp(
     var history by remember { mutableStateOf(store.loadHistory()) }
 
     var tabs by remember { mutableStateOf(listOf(TabState())) }
+    var recentlyClosed by remember { mutableStateOf(listOf<TabState>()) }
     var activeTabId by remember { mutableStateOf(tabs.first().id) }
     val webViews = remember { mutableStateMapOf<String, WebView>() }
 
     var gameMode by remember { mutableStateOf(false) }
+    var audioMuted by remember { mutableStateOf(false) }
+    var showFindBar by remember { mutableStateOf(false) }
+    var findQuery by remember { mutableStateOf("") }
+    var historyFilter by remember { mutableStateOf("") }
     var showTabSwitcher by remember { mutableStateOf(false) }
     var showMenuSheet by remember { mutableStateOf(false) }
     var showAddressEditor by remember { mutableStateOf(false) }
@@ -95,8 +106,8 @@ fun NeroBrowserApp(
     val inkColor = if (dark) Color(0xFFF8FAFC) else PearlInk
     val mutedColor = if (dark) Color(0xFF94A3B8) else Color(0xFF475569)
 
-    LaunchedEffect(gameMode) {
-        onGameModeChanged(gameMode)
+    LaunchedEffect(gameMode, settings.landscapeInGame) {
+        onGameModeChanged(gameMode, settings.landscapeInGame)
         if (gameMode) {
             // Suspend ALL background tabs immediately so 100% CPU/GPU/RAM serves the active game!
             webViews.forEach { (id, wv) ->
@@ -148,6 +159,7 @@ fun NeroBrowserApp(
             tab = tab,
             shield = shield,
             forceDark = settings.forceDarkPages,
+            textZoomPct = settings.textZoom,
             gameModeProvider = { gameMode },
             gameHudProvider = { settings.gameHudEnabled },
             onStatePatch = { fn -> patchTab(tab.id, fn) },
@@ -183,6 +195,9 @@ fun NeroBrowserApp(
     }
 
     fun closeTab(tabId: String) {
+        tabs.firstOrNull { it.id == tabId }?.takeIf { !it.isPrivate }?.let { closed ->
+            recentlyClosed = (listOf(closed) + recentlyClosed).take(15)
+        }
         webViews.remove(tabId)?.destroy()
         val remaining = tabs.filterNot { it.id == tabId }
         if (remaining.isEmpty()) {
@@ -278,27 +293,67 @@ fun NeroBrowserApp(
                         }
                     }
 
-                    // Exit Game Mode minimal floating pill
+                    // Exit Game Mode + Quick Mute floating pills
                     if (gameMode) {
                         Row(
-                            modifier = Modifier
-                                .align(Alignment.TopStart)
-                                .padding(10.dp)
-                                .clip(RoundedCornerShape(999.dp))
-                                .background(Color(0xCC070B14))
-                                .border(1.dp, AuroraCyan.copy(alpha = 0.4f), RoundedCornerShape(999.dp))
-                                .clickable { gameMode = false }
-                                .padding(horizontal = 12.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                            modifier = Modifier.align(Alignment.TopStart).padding(10.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Icon(Icons.Rounded.CloseFullscreen, null, tint = AuroraCyan, modifier = Modifier.size(14.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text(ramLabel, color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                            Row(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .background(Color(0xCC070B14))
+                                    .border(1.dp, AuroraCyan.copy(alpha = 0.4f), RoundedCornerShape(999.dp))
+                                    .clickable { gameMode = false }
+                                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(Icons.Rounded.CloseFullscreen, null, tint = AuroraCyan, modifier = Modifier.size(14.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(ramLabel, color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .background(Color(0xCC070B14))
+                                    .border(1.dp, ObsidianBorder, RoundedCornerShape(999.dp))
+                                    .clickable {
+                                        audioMuted = !audioMuted
+                                        val m = if (audioMuted) "true" else "false"
+                                        webViews[activeTabId]?.evaluateJavascript("document.querySelectorAll('audio,video').forEach(el=>{el.muted=$m;});", null)
+                                    }
+                                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(if (audioMuted) Icons.Rounded.VolumeOff else Icons.Rounded.VolumeUp, null, tint = Color.White, modifier = Modifier.size(14.dp))
+                            }
                         }
                     }
                 }
 
-                // Floating Ergonomic Bottom Omnibox (hidden while Game Mode is active)
+                // Inline Find-in-Page Bar
+                if (showFindBar && !gameMode) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().background(surfaceColor).padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        OutlinedTextField(
+                            value = findQuery,
+                            onValueChange = {
+                                findQuery = it
+                                webViews[activeTabId]?.findAllAsync(it)
+                            },
+                            singleLine = true,
+                            placeholder = { Text(if (fa) "جستجو در صفحه..." else "Find in page...") },
+                            modifier = Modifier.weight(1f)
+                        )
+                        IconButton(onClick = { webViews[activeTabId]?.findNext(false) }) { Icon(Icons.Rounded.KeyboardArrowUp, "Prev", tint = inkColor) }
+                        IconButton(onClick = { webViews[activeTabId]?.findNext(true) }) { Icon(Icons.Rounded.KeyboardArrowDown, "Next", tint = inkColor) }
+                        IconButton(onClick = { webViews[activeTabId]?.clearMatches(); showFindBar = false }) { Icon(Icons.Rounded.Close, "Close", tint = inkColor) }
+                    }
+                }
+
+                // Floating Ergonomic Bottom Omnibox (swipe left/right to switch tabs!)
                 if (!gameMode) {
                     Surface(
                         color = surfaceColor,
@@ -309,6 +364,20 @@ fun NeroBrowserApp(
                             .navigationBarsPadding()
                             .padding(horizontal = 10.dp, vertical = 8.dp)
                             .border(1.dp, ObsidianBorder, RoundedCornerShape(22.dp))
+                            .pointerInput(tabs.size, activeTabId) {
+                                var acc = 0f
+                                detectHorizontalDragGestures(
+                                    onDragStart = { acc = 0f },
+                                    onHorizontalDrag = { _, dx -> acc += dx },
+                                    onDragEnd = {
+                                        if (tabs.size > 1 && kotlin.math.abs(acc) > 85f) {
+                                            val idx = tabs.indexOfFirst { it.id == activeTabId }.coerceAtLeast(0)
+                                            val nextIdx = if (acc < 0) (idx + 1) % tabs.size else (idx - 1 + tabs.size) % tabs.size
+                                            switchToTab(tabs[nextIdx])
+                                        }
+                                    }
+                                )
+                            }
                     ) {
                         Row(
                             modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp),
@@ -455,6 +524,17 @@ fun NeroBrowserApp(
                             OutlinedButton(onClick = { hibernateIdleTabs() }) {
                                 Text("💤")
                             }
+                            if (recentlyClosed.isNotEmpty()) {
+                                OutlinedButton(onClick = {
+                                    val restored = recentlyClosed.first().copy(isHibernated = false)
+                                    recentlyClosed = recentlyClosed.drop(1)
+                                    tabs = tabs + restored
+                                    activeTabId = restored.id
+                                    showTabSwitcher = false
+                                }) {
+                                    Text("↩")
+                                }
+                            }
                         }
                         Spacer(Modifier.height(12.dp))
                         LazyVerticalGrid(
@@ -515,28 +595,43 @@ fun NeroBrowserApp(
                                 }
                             )
                         }
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            AssistChip(onClick = { webViews[activeTabId]?.reload(); showMenuSheet = false }, label = { Text(if (fa) "بارگذاری مجدد" else "Reload") }, leadingIcon = { Icon(Icons.Rounded.Refresh, null, Modifier.size(16.dp)) })
-                            AssistChip(onClick = { webViews[activeTabId]?.goForward(); showMenuSheet = false }, label = { Text(if (fa) "جلو" else "Forward") }, leadingIcon = { Icon(Icons.AutoMirrored.Rounded.ArrowForward, null, Modifier.size(16.dp)) })
-                            AssistChip(onClick = {
+                        LazyRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            item { AssistChip(onClick = { webViews[activeTabId]?.reload(); showMenuSheet = false }, label = { Text(if (fa) "بارگذاری مجدد" else "Reload") }, leadingIcon = { Icon(Icons.Rounded.Refresh, null, Modifier.size(16.dp)) }) }
+                            item { AssistChip(onClick = { webViews[activeTabId]?.goForward(); showMenuSheet = false }, label = { Text(if (fa) "جلو" else "Forward") }, leadingIcon = { Icon(Icons.AutoMirrored.Rounded.ArrowForward, null, Modifier.size(16.dp)) }) }
+                            item { AssistChip(onClick = {
                                 webViews[activeTabId]?.evaluateJavascript(READER_MODE_JS, null)
                                 showMenuSheet = false
-                            }, label = { Text(if (fa) "مطالعه" else "Reader") }, leadingIcon = { Icon(Icons.Rounded.MenuBook, null, Modifier.size(16.dp)) })
+                            }, label = { Text(if (fa) "مطالعه" else "Reader") }, leadingIcon = { Icon(Icons.Rounded.MenuBook, null, Modifier.size(16.dp)) }) }
                         }
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            AssistChip(onClick = {
+                        LazyRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            item { AssistChip(onClick = {
                                 val bm = BookmarkItem(activeTab.title, activeTab.url, activeTab.workspace.id)
                                 bookmarks = (listOf(bm) + bookmarks.filterNot { it.url == bm.url })
                                 store.saveBookmarks(bookmarks)
                                 showMenuSheet = false
-                            }, label = { Text(if (fa) "نشان‌گذاری" else "Bookmark") }, leadingIcon = { Icon(Icons.Rounded.BookmarkAdd, null, Modifier.size(16.dp)) })
-                            AssistChip(onClick = {
+                            }, label = { Text(if (fa) "نشان‌گذاری" else "Bookmark") }, leadingIcon = { Icon(Icons.Rounded.BookmarkAdd, null, Modifier.size(16.dp)) }) }
+                            item { AssistChip(onClick = {
                                 val toggled = !activeTab.isDesktopMode
                                 webViews.remove(activeTabId)?.destroy()
                                 patchTab(activeTabId) { it.copy(isDesktopMode = toggled) }
                                 showMenuSheet = false
-                            }, label = { Text(if (activeTab.isDesktopMode) "Desktop ON" else "Desktop") }, leadingIcon = { Icon(Icons.Rounded.DesktopWindows, null, Modifier.size(16.dp)) })
-                            AssistChip(onClick = { hibernateIdleTabs(); showMenuSheet = false }, label = { Text(if (fa) "خواباندن تب‌ها" else "Sleep Idle") })
+                            }, label = { Text(if (activeTab.isDesktopMode) "Desktop ON" else "Desktop") }, leadingIcon = { Icon(Icons.Rounded.DesktopWindows, null, Modifier.size(16.dp)) }) }
+                            item { AssistChip(onClick = { hibernateIdleTabs(); showMenuSheet = false }, label = { Text(if (fa) "خواباندن تب‌ها" else "Sleep Idle") }) }
+                        }
+                        LazyRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            item { AssistChip(onClick = { showMenuSheet = false; showFindBar = true }, label = { Text(if (fa) "جستجو در صفحه" else "Find") }, leadingIcon = { Icon(Icons.Rounded.Search, null, Modifier.size(16.dp)) }) }
+                            item { AssistChip(onClick = {
+                                clipboard.setText(AnnotatedString(activeTab.url))
+                                showMenuSheet = false
+                            }, label = { Text(if (fa) "کپی لینک" else "Copy URL") }, leadingIcon = { Icon(Icons.Rounded.ContentCopy, null, Modifier.size(16.dp)) }) }
+                            item { AssistChip(onClick = {
+                                val send = Intent(Intent.ACTION_SEND).apply {
+                                    type = "text/plain"
+                                    putExtra(Intent.EXTRA_TEXT, activeTab.url)
+                                }
+                                context.startActivity(Intent.createChooser(send, "Share link"))
+                                showMenuSheet = false
+                            }, label = { Text(if (fa) "اشتراک" else "Share") }, leadingIcon = { Icon(Icons.Rounded.Share, null, Modifier.size(16.dp)) }) }
                         }
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             TextButton(onClick = { showMenuSheet = false; showBookmarksSheet = true }) { Text(if (fa) "نشانک‌ها" else "Bookmarks") }
@@ -571,15 +666,25 @@ fun NeroBrowserApp(
 
             if (showHistorySheet) {
                 ModalBottomSheet(onDismissRequest = { showHistorySheet = false }, containerColor = surfaceColor) {
-                    Column(Modifier.padding(16.dp).heightIn(max = 420.dp)) {
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Column(Modifier.padding(16.dp).heightIn(max = 460.dp)) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                             Text(if (fa) "تاریخچه" else "History", fontWeight = FontWeight.Bold, color = inkColor)
                             TextButton(onClick = { history = emptyList(); store.saveHistory(history) }) {
                                 Text(if (fa) "پاک‌کردن" else "Clear")
                             }
                         }
+                        OutlinedTextField(
+                            value = historyFilter,
+                            onValueChange = { historyFilter = it },
+                            singleLine = true,
+                            placeholder = { Text(if (fa) "فیلتر تاریخچه..." else "Filter history...") },
+                            modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)
+                        )
                         LazyColumn {
-                            items(history) { h ->
+                            val shown = if (historyFilter.isBlank()) history else history.filter {
+                                it.title.contains(historyFilter, true) || it.url.contains(historyFilter, true)
+                            }
+                            items(shown) { h ->
                                 ListItem(
                                     headlineContent = { Text(h.title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                                     supportingContent = { Text(displayHost(h.url), maxLines = 1) },
@@ -613,6 +718,37 @@ fun NeroBrowserApp(
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                             Text(if (fa) "نمایش FPS در حالت گیمینگ" else "Show Live FPS HUD in Game Mode", color = inkColor)
                             Switch(checked = settings.gameHudEnabled, onCheckedChange = { settings = settings.copy(gameHudEnabled = it); store.saveSettings(settings) })
+                        }
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                            Text(if (fa) "چرخش افقی خودکار در گیمینگ" else "Landscape Lock in Game Mode", color = inkColor)
+                            Switch(checked = settings.landscapeInGame, onCheckedChange = { settings = settings.copy(landscapeInGame = it); store.saveSettings(settings) })
+                        }
+                        Text("${if (fa) "اندازه متن:" else "Text Zoom:"} ${settings.textZoom}%", color = inkColor, fontSize = 13.sp)
+                        Slider(
+                            value = settings.textZoom.toFloat(),
+                            onValueChange = { z ->
+                                val zi = z.toInt()
+                                settings = settings.copy(textZoom = zi)
+                                webViews[activeTabId]?.settings?.textZoom = zi
+                            },
+                            onValueChangeFinished = { store.saveSettings(settings) },
+                            valueRange = 75f..150f
+                        )
+                        Text(if (fa) "موتور جستجو:" else "Search Engine:", color = inkColor, fontSize = 13.sp)
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            val engines = listOf(
+                                "DuckDuckGo" to "https://duckduckgo.com/?q=",
+                                "Google" to "https://www.google.com/search?q=",
+                                "Brave" to "https://search.brave.com/search?q=",
+                                "Startpage" to "https://www.startpage.com/sp/search?query="
+                            )
+                            items(engines) { (label, urlPrefix) ->
+                                FilterChip(
+                                    selected = settings.searchEngine == urlPrefix,
+                                    onClick = { settings = settings.copy(searchEngine = urlPrefix); store.saveSettings(settings) },
+                                    label = { Text(label) }
+                                )
+                            }
                         }
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                             Text(if (fa) "زبان فارسی (RTL)" else "Persian UI (RTL)", color = inkColor)

@@ -49,6 +49,8 @@ data class BrowserSettings(
     val shieldEnabled: Boolean = true,
     val forceDarkPages: Boolean = false,
     val gameHudEnabled: Boolean = true,
+    val landscapeInGame: Boolean = true,
+    val textZoom: Int = 100,
     val searchEngine: String = "https://duckduckgo.com/?q="
 )
 
@@ -109,14 +111,21 @@ fun buildGameBoostJs(showHud: Boolean): String = """
   hud.id = '__nero_fps_hud';
   hud.textContent = 'GAME • -- FPS';
   (document.body || document.documentElement).appendChild(hud);
-  let last = performance.now(), frames = 0, acc = 0;
+  let last = performance.now(), frames = 0, acc = 0, samples = [];
   function tick(now) {
-    acc += now - last; last = now; frames++;
+    const dt = now - last; last = now; acc += dt; frames++;
+    if (dt > 0 && dt < 200) samples.push(dt);
+    if (samples.length > 90) samples.shift();
     if (acc >= 350) {
       const fps = Math.round((frames * 1000) / acc);
       const ms = (acc / frames).toFixed(1);
+      let low1 = fps;
+      if (samples.length >= 10) {
+        const sorted = samples.slice().sort((a, b) => b - a);
+        low1 = Math.round(1000 / sorted[0]);
+      }
       const pad = navigator.getGamepads && navigator.getGamepads()[0] ? ' • 🎮' : '';
-      hud.textContent = 'GAME • ' + fps + ' FPS (' + ms + 'ms)' + pad;
+      hud.textContent = 'GAME • ' + fps + ' FPS | 1%Low ' + low1 + ' | ' + ms + 'ms' + pad;
       frames = 0; acc = 0;
     }
     requestAnimationFrame(tick);
@@ -124,6 +133,22 @@ fun buildGameBoostJs(showHud: Boolean): String = """
   requestAnimationFrame(tick);
 })();
 """.trimIndent()
+
+const val COSMETIC_SHIELD_JS = """
+(() => {
+  if (window.__neroCosmetic) return;
+  window.__neroCosmetic = true;
+  const st = document.createElement('style');
+  st.textContent = `
+    ins.adsbygoogle, [id^="google_ads_"], [id^="div-gpt-ad"], .ad-container,
+    .ad-banner, .ad-slot, [data-ad-slot], .taboola-widget,
+    #onetrust-consent-sdk, .fc-consent-root, .qc-cmp2-container {
+      display: none !important; visibility: hidden !important; height: 0 !important;
+    }
+  `;
+  (document.head || document.documentElement).appendChild(st);
+})();
+"""
 
 const val READER_MODE_JS = """
 (() => {

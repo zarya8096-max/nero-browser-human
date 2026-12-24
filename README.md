@@ -19,7 +19,8 @@ Ultra-sleek, low-RAM **Desktop (Linux & Windows — Tauri v2 + Rust)** and **And
   - **Android**: Requests highest display refresh rate (90/120/144 Hz), enables immersive sticky fullscreen, `FLAG_KEEP_SCREEN_ON`, hardware layer rendering, `RENDERER_PRIORITY_IMPORTANT`, and autoplay audio.
   - **Desktop**: True OS fullscreen + collapses chrome to a minimal exit pill.
   - **Live FPS / Frame-Time / RAM / Gamepad HUD** injected cleanly with `overscroll-behavior: none` and `touch-action: none` on game canvases.
-- **Built-in New Tab & Game Hub** featuring instant search, curated arcade games, GPU/WebGL2 detector, and an offline **120 FPS "Nero Drift" Canvas benchmark mini-game** supporting keyboard, touch, and gamepads.
+- **Built-in New Tab & Game Hub** featuring instant search, curated arcade games, GPU/WebGL2 detector, **Live Gamepad Visualizer** (sticks + buttons), **1% Low FPS & Frame Time**, and an offline **120 FPS "Nero Drift" Canvas benchmark mini-game**.
+- **Power-User UX (`v1.1.0`)**: Desktop **Split View** (`Ctrl+\`), **Recently Closed Tab restore** (`Ctrl+Shift+T`), `Ctrl+W`/`Ctrl+F`/`F11`, **Cosmetic Ad-Hiding CSS** (`COSMETIC_SHIELD_JS`), Android **Landscape Lock in Game Mode**, **Quick Audio Mute**, **Swipe-Omnibox tab switching**, **Find in Page**, **Share/Copy URL**, **Text Zoom slider (`75%–150%`)**, **Search Engine Picker**, and **History filter**.
 
 ### Built-in Nero Shield & Reader Mode
 - Shared `shared/shield-rules.txt` blocking 85+ high-signal ad, tracker, telemetry, and crypto-miner domains.

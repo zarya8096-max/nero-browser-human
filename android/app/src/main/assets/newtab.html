@@ -209,9 +209,13 @@
     </div>
     <div class="hud-row">
       <div class="stat"><div class="stat-k">Live FPS</div><div class="stat-v" id="fpsVal">--</div></div>
+      <div class="stat"><div class="stat-k">1% Low FPS</div><div class="stat-v" id="low1Val" style="color:var(--amber)">--</div></div>
       <div class="stat"><div class="stat-k">Frame Time</div><div class="stat-v" id="ftVal">-- ms</div></div>
       <div class="stat"><div class="stat-k">WebGL</div><div class="stat-v" id="glVal" style="color:var(--emerald)">Checking</div></div>
       <div class="stat"><div class="stat-k">GPU / Renderer</div><div class="stat-v" id="gpuVal" style="font-size:12px;color:var(--fg)">--</div></div>
+    </div>
+    <div id="gamepadBox" style="display:none;margin-bottom:12px;padding:10px 14px;border-radius:12px;background:rgba(129,140,248,0.12);border:1px solid rgba(129,140,248,0.35);font-size:12px;color:#e0e7ff;">
+      🎮 <strong id="gpName">Gamepad</strong> — <span id="gpAxes">L(0.0, 0.0) R(0.0, 0.0)</span> • <span id="gpBtns">Buttons: none</span>
     </div>
     <div class="arcade-wrap">
       <canvas id="neroGame" width="960" height="220"></canvas>
@@ -290,7 +294,7 @@
   const cv = qs("neroGame");
   const ctx = cv.getContext("2d");
   let running = false, shipY = 110, targetY = 110, gates = [], particles = [], score = 0, best = Number(localStorage.getItem("nero_best") || 0), speed = 5.2;
-  let lastT = performance.now(), frames = 0, fpsAcc = 0;
+  let lastT = performance.now(), frames = 0, fpsAcc = 0, dtSamples = [];
 
   function resetGame() {
     shipY = 110; targetY = 110; gates = []; particles = []; score = 0; speed = 5.2;
@@ -316,17 +320,35 @@
   function loop(now) {
     const dt = Math.max(1, now - lastT); lastT = now;
     fpsAcc += dt; frames++;
+    if (dt < 200) dtSamples.push(dt);
+    if (dtSamples.length > 90) dtSamples.shift();
     if (fpsAcc >= 250) {
       const avgDt = fpsAcc / frames;
       qs("fpsVal").textContent = Math.round(1000 / avgDt);
       qs("ftVal").textContent = avgDt.toFixed(1) + " ms";
+      if (dtSamples.length >= 10) {
+        const sorted = dtSamples.slice().sort((a, b) => b - a);
+        qs("low1Val").textContent = Math.round(1000 / sorted[0]);
+      }
       fpsAcc = 0; frames = 0;
     }
 
-    // Poll gamepad vertical stick if connected
+    // Live Gamepad Visualizer + stick steering
     const pads = navigator.getGamepads ? navigator.getGamepads() : [];
-    if (running && pads && pads[0] && Math.abs(pads[0].axes[1] || 0) > 0.15) {
-      targetY = Math.max(18, Math.min(202, targetY + pads[0].axes[1] * 6));
+    const activePad = pads && pads[0];
+    if (activePad) {
+      qs("gamepadBox").style.display = "block";
+      qs("gpName").textContent = (activePad.id || "Controller").slice(0, 34);
+      const ax = activePad.axes || [0, 0, 0, 0];
+      qs("gpAxes").textContent = `L(${(ax[0]||0).toFixed(2)}, ${(ax[1]||0).toFixed(2)}) R(${(ax[2]||0).toFixed(2)}, ${(ax[3]||0).toFixed(2)})`;
+      const pressed = [];
+      (activePad.buttons || []).forEach((b, i) => { if (b && b.pressed) pressed.push("B" + i); });
+      qs("gpBtns").textContent = "Buttons: " + (pressed.length ? pressed.join(" ") : "none");
+      if (running && Math.abs(ax[1] || 0) > 0.15) {
+        targetY = Math.max(18, Math.min(202, targetY + ax[1] * 6));
+      }
+    } else {
+      qs("gamepadBox").style.display = "none";
     }
 
     ctx.fillStyle = "#030712"; ctx.fillRect(0, 0, cv.width, cv.height);

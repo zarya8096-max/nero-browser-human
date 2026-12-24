@@ -41,11 +41,11 @@ jobs:
         working-directory: android
         run: gradle assembleRelease --no-daemon
       - name: Rename APK artifact
-        run: cp android/app/build/outputs/apk/release/app-release.apk NeroBrowser-Android-v1.0.0.apk
+        run: cp android/app/build/outputs/apk/release/app-release.apk "NeroBrowser-Android-${GITHUB_REF_NAME:-v1.1.0}.apk"
       - uses: actions/upload-artifact@v4
         with:
           name: NeroBrowser-Android-APK
-          path: NeroBrowser-Android-v1.0.0.apk
+          path: NeroBrowser-Android-*.apk
           retention-days: 30
 
   desktop-linux:
@@ -106,8 +106,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          ASSETS=$(find dist -type f)
-          gh release create "${GITHUB_REF_NAME}" $ASSETS \
+          mapfile -t ASSETS < <(find dist -type f | sort)
+          gh release create "${GITHUB_REF_NAME}" --repo "${GITHUB_REPOSITORY}" "${ASSETS[@]}" \
             --title "Nero Browser Human Edition ${GITHUB_REF_NAME}" \
-            --notes "Ready-to-install Android APK + Linux & Windows Desktop binaries with Adblock Shield, Reader Mode, Tab Hibernation, Workspaces, and Web Gaming Mode." \
-            || gh release upload "${GITHUB_REF_NAME}" $ASSETS --clobber
+            --notes "Ready-to-install Android APK + Linux & Windows Desktop binaries with Adblock & Cosmetic Shield, Reader Mode, Tab Hibernation, Split View, Workspaces, Recently Closed Undo, and Web Gaming Mode (1% Low FPS HUD, Gamepad Visualizer, 120Hz & Landscape Lock)." \
+            || gh release upload "${GITHUB_REF_NAME}" --repo "${GITHUB_REPOSITORY}" "${ASSETS[@]}" --clobber

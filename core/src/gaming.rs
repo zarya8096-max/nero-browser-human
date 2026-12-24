@@ -86,19 +86,32 @@ pub fn game_boost_script(show_hud: bool) -> String {
   hud.id = '__nero_fps_hud';
   hud.textContent = 'GAME • -- FPS';
   (document.body || document.documentElement).appendChild(hud);
-  let last = performance.now(), frames = 0, acc = 0;
+  let last = performance.now(), frames = 0, acc = 0, samples = [];
   function tick(now) {{
-    acc += now - last; last = now; frames++;
+    const dt = now - last; last = now; acc += dt; frames++;
+    if (dt > 0 && dt < 200) samples.push(dt);
+    if (samples.length > 90) samples.shift();
     if (acc >= 350) {{
       const fps = Math.round((frames * 1000) / acc);
       const ms = (acc / frames).toFixed(1);
+      let low1 = fps;
+      if (samples.length >= 10) {{
+        const sorted = samples.slice().sort((a, b) => b - a);
+        low1 = Math.round(1000 / sorted[0]);
+      }}
       const mem = performance.memory ? ` • ${{Math.round(performance.memory.usedJSHeapSize / 1048576)}}MB` : '';
       const pad = navigator.getGamepads && navigator.getGamepads()[0] ? ' • 🎮' : '';
-      hud.textContent = `GAME • ${{fps}} FPS (${{ms}}ms)${{mem}}${{pad}}`;
+      hud.textContent = `GAME • ${{fps}} FPS | 1%Low ${{low1}} | ${{ms}}ms${{mem}}${{pad}}`;
       frames = 0; acc = 0;
     }}
     requestAnimationFrame(tick);
   }}
+  window.addEventListener('keydown', (e) => {{
+    const tag = (document.activeElement && document.activeElement.tagName) || '';
+    if (tag === 'CANVAS' && ['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) {{
+      e.preventDefault();
+    }}
+  }}, {{ passive: false }});
   requestAnimationFrame(tick);
 }})();"#
     )

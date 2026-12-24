@@ -1,5 +1,6 @@
 package com.nero.browser
 
+import android.content.pm.ActivityInfo
 import android.os.Build
 import android.os.Bundle
 import android.view.View
@@ -20,6 +21,7 @@ import androidx.core.view.WindowInsetsControllerCompat
 class MainActivity : ComponentActivity() {
     private var customView by mutableStateOf<View?>(null)
     private var customCallback: WebChromeClient.CustomViewCallback? = null
+    private var wantLandscapeInGame: Boolean = true
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -30,7 +32,10 @@ class MainActivity : ComponentActivity() {
         setContent {
             MaterialTheme(colorScheme = darkColorScheme()) {
                 NeroBrowserApp(
-                    onGameModeChanged = { enabled -> applyGameWindowMode(enabled) },
+                    onGameModeChanged = { enabled, landscape ->
+                        wantLandscapeInGame = landscape
+                        applyGameWindowMode(enabled)
+                    },
                     onSetCustomFullscreenView = { view, cb ->
                         if (view == null) {
                             customCallback?.onCustomViewHidden()
@@ -56,10 +61,14 @@ class MainActivity : ComponentActivity() {
             controller.hide(WindowInsetsCompat.Type.systemBars())
             controller.systemBarsBehavior =
                 WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            if (wantLandscapeInGame) {
+                requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            }
             requestHighestRefreshRate()
         } else {
             window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             controller.show(WindowInsetsCompat.Type.systemBars())
+            requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
         }
     }
 

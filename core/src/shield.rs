@@ -4,6 +4,26 @@ use url::Url;
 
 const DEFAULT_RULES: &str = include_str!("../../shared/shield-rules.txt");
 
+/// Lightweight cosmetic ad-slot & cookie-overlay cleanup script shared across Desktop & Android.
+pub const COSMETIC_SHIELD_JS: &str = r#"(() => {
+  if (window.__neroCosmetic) return;
+  window.__neroCosmetic = true;
+  const css = `
+    ins.adsbygoogle, [id^="google_ads_"], [id^="div-gpt-ad"], .ad-container,
+    .ad-banner, .ad-slot, .adsbygoogle, [data-ad-slot], .taboola-widget,
+    #onetrust-consent-sdk, .fc-consent-root, .qc-cmp2-container {
+      display: none !important; visibility: hidden !important; height: 0 !important;
+    }
+  `;
+  const mount = () => {
+    const st = document.createElement('style');
+    st.textContent = css;
+    (document.head || document.documentElement).appendChild(st);
+  };
+  if (document.head || document.documentElement) mount();
+  else document.addEventListener('DOMContentLoaded', mount, { once: true });
+})();"#;
+
 /// Ultra-fast host-suffix Ad, Tracker, Telemetry & Crypto-Miner Shield shared by desktop.
 pub struct ShieldEngine {
     blocked_hosts: HashSet<String>,
@@ -97,5 +117,6 @@ mod tests {
         assert!(!shield.should_block("https://slowroads.io/"));
         assert!(!shield.should_block("https://github.com/zarya8096-max"));
         assert_eq!(shield.blocked_total(), 3);
+        assert!(COSMETIC_SHIELD_JS.contains("adsbygoogle"));
     }
 }
