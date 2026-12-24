@@ -9,7 +9,6 @@ import android.webkit.WebChromeClient
 import android.webkit.WebView
 import android.widget.FrameLayout
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -256,7 +255,7 @@ fun NeroBrowserApp(
                     }
 
                     // Auto-detect game site floating boost pill
-                    AnimatedVisibility(
+                    androidx.compose.animation.AnimatedVisibility(
                         visible = activeTab.isGameSite && !gameMode,
                         modifier = Modifier.align(Alignment.TopCenter).padding(top = 12.dp)
                     ) {
